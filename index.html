@@ -221,9 +221,22 @@ function seedExtras(D){
   D.places.forEach(function(p){if(p.patientNumber===undefined)p.patientNumber="";});
 }
 var D;
-function load(){try{var s=localStorage.getItem(KEY);if(s){var o=JSON.parse(s);if(o&&o.events){seedExtras(o);return o;}}}catch(e){}return seed();}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(D));}catch(e){}}
-D=load();
+/* ---------- FAMILY STORE: one record per person, one is open at a time ---------- */
+var KEY2="mymedical-family-v2",FAM,ACTIVE=null;
+function loadFam(){
+  try{var s=localStorage.getItem(KEY2);if(s){var o=JSON.parse(s);if(o&&Array.isArray(o.people)){o.people.forEach(function(p){seedExtras(p.data);});return o;}}}catch(e){}
+  var f={v:2,people:[],lastBackup:0};
+  try{var s1=localStorage.getItem(KEY);if(s1){var o1=JSON.parse(s1);if(o1&&o1.events){seedExtras(o1);f.people.push({id:uid("p"),name:o1.name||"Me",role:"Adult",data:o1});}}}catch(e){}
+  return f;
+}
+function persistFam(){try{localStorage.setItem(KEY2,JSON.stringify(FAM));}catch(e){}}
+function famPerson(id){return by(FAM.people,id);}
+function save(){
+  if(ACTIVE){var p=famPerson(ACTIVE);if(p)p.data=D;}
+  persistFam();
+}
+FAM=loadFam();D=seed();
+try{if(FAM.people.length&&!localStorage.getItem(KEY2))persistFam();}catch(e){}
 
 function by(list,id){for(var i=0;i<list.length;i++)if(list[i].id===id)return list[i];return null;}
 function doc(id){return by(D.doctors,id);} function pl(id){return by(D.places,id);}
@@ -829,9 +842,53 @@ function copyText(t){
   try{navigator.clipboard.writeText(t).then(function(){toast("Copied "+t);},function(){toast("Could not copy. The number is "+t);});}
   catch(x){toast("Could not copy. The number is "+t);}
 }
+/* ---------- WHO'S THIS FOR (opens first) ---------- */
+function resetViewState(){
+  S.tab="home";S.stack=[];S.sheet=null;S.menu=false;S.confirm=null;S.seg={people:"doctors",record:"summary"};
+  S.dfilter="All";S.tfilter="all";S.bfilter="action";S.cfilter="open";S.hcond="all";S.hfiles="all";
+  DET.open=false;DET.show=false;if(DET.timer){clearTimeout(DET.timer);DET.timer=null;}
+}
+function personName(p){return (p.data&&p.data.name)||p.name||"Unnamed";}
+function nextApptTs(d){var n=Date.now(),b=0;(d.events||[]).forEach(function(e){if(e.kind==="appointment"&&e.ts>=n&&(!b||e.ts<b))b=e.ts;});return b;}
+function vFamily(){
+  var out='<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.02</span></span></header>';
+  out+='<div class="pad" style="padding-top:6px"><h1 class="big">Who is this for?</h1><p class="sub" style="margin-top:4px">Tap a person to open their record.</p></div>';
+  if(!FAM.people.length){
+    out+='<div class="card pad16" style="margin-top:12px"><b>No one added yet</b><p class="sub" style="margin-top:4px">Add a person, or import a backup file to bring in an existing record.</p></div>';
+  }else{
+    out+='<div style="margin-top:12px">'+listCard(FAM.people.map(function(p){
+      var nx=nextApptTs(p.data),nm=personName(p);
+      return '<button class="row" data-act="open-person" data-id="'+esc(p.id)+'"><span class="avatar">'+esc(initials(nm).toUpperCase()||"?")+'</span><span class="grow"><span class="name" style="display:block">'+esc(nm)+'</span><span class="meta">'+esc(p.role||"Adult")+(nx?' \u00B7 Next: '+esc(dStamp(nx)):'')+'</span></span></button>';
+    }).join(""))+'</div>';
+  }
+  out+='<div class="pad" style="margin-top:16px"><button class="btn primary block" data-act="add-person">Add a person</button></div>';
+  out+='<div class="sec"><span>Backup and restore</span></div><div class="card pad16"><div class="kv"><span>Last family backup</span><b>'+(FAM.lastBackup?dFull(FAM.lastBackup)+', '+tm(FAM.lastBackup):'Never')+'</b></div>'+
+    '<p class="sub" style="margin:8px 0 0">Everyone is saved in this browser only. One file holds the whole family.</p></div>'+
+    '<div class="pad" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">'+
+    '<button class="btn block" data-act="export-file">'+ic("down",20)+' Back up the whole family</button>'+
+    '<button class="btn block" data-act="copy-backup">'+ic("copy",20)+' Copy backup as text</button>'+
+    '<button class="btn block" data-act="fam-pick">'+ic("file",20)+' Import from a file</button>'+
+    '<input type="file" id="famFile" accept=".json,application/json,text/plain" hidden>'+
+    '<button class="btn block" data-act="fam-paste">Paste backup text</button>'+
+    '<p class="sub" style="margin:0">A file from one person adds them to the family. A whole-family file replaces everyone.</p></div>';
+  return out+'<div style="height:40px"></div>';
+}
+function famImport(txt){
+  var o;try{o=JSON.parse(txt);}catch(e){toast("That is not a backup file.");return;}
+  if(o&&Array.isArray(o.people)){
+    var ps;try{ps=o.people.map(function(p){if(!p||!p.data)throw new Error("bad");return {id:p.id||uid("p"),name:p.name||"",role:p.role||"Adult",data:checkData(p.data)};});}catch(e){toast("That family backup file is not readable.");return;}
+    openSheet({title:"Replace the whole family?",intro:"This file has "+ps.length+" "+(ps.length===1?"person":"people")+": "+ps.map(personName).join(", ")+". Importing replaces everyone in this browser now. Back up first if you want to keep the current records.",fields:[],values:{},saveLabel:"Replace everyone",
+      save:function(){FAM.people=ps;persistFam();closeSheet();render(true);toast("Family backup imported");}});
+    return;
+  }
+  var d;try{d=parseImport(txt);}catch(e){toast("That is not a My Medical Record backup file.");return;}
+  var nm=d.name||"Imported person";
+  openSheet({title:"Add "+nm+" to the family?",intro:"This file has "+d.events.length+" entries, "+d.doctors.length+" doctors, "+d.meds.length+" medicines and "+(d.bills||[]).length+" bills. It is added as a new person. Nobody else is changed.",fields:[],values:{},saveLabel:"Add person",
+    save:function(){FAM.people.push({id:uid("p"),name:nm,role:"Adult",data:d});persistFam();closeSheet();render(true);toast(nm+" added");}});
+}
 function appbar(){
   var n=needBills().length+openChases().length;
-  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.01</span></span><button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
+  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.02</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
 }
 function renderMenu(){
   var el=document.getElementById("menu");
@@ -907,10 +964,13 @@ function editFolder(){
 }
 
 /* ---------- BACKUP & RESTORE ---------- */
-function exportObj(){return {app:"my-medical-record",version:1,exportedAt:new Date().toISOString(),data:D};}
+function exportObj(){
+  if(!ACTIVE)return {app:"my-family-medical",version:2,exportedAt:new Date().toISOString(),people:FAM.people.map(function(p){return {id:p.id,name:p.name,role:p.role,data:p.data};})};
+  return {app:"my-medical-record",version:1,exportedAt:new Date().toISOString(),data:D};
+}
 function exportText(){return JSON.stringify(exportObj(),null,2);}
-function exportName(){var d=new Date();return "my-family-medical-"+d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+".json";}
-function markBackup(){D.lastBackup=Date.now();save();}
+function exportName(){var d=new Date();return (ACTIVE?"my-family-medical-":"my-family-medical-all-")+d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())+".json";}
+function markBackup(){if(!ACTIVE){FAM.lastBackup=Date.now();persistFam();return;}D.lastBackup=Date.now();save();}
 var DL=null;
 try{if(window.claude&&window.claude.use){window.claude.use("downloads").then(function(d){DL=d||null;},function(){DL=null;});}}catch(e){DL=null;}
 function shareFile(name,mime,txt){
@@ -970,17 +1030,20 @@ function copyBackup(){
   try{navigator.clipboard.writeText(txt).then(function(){markBackup();toast("Backup copied. Paste it into a note or file.");render();},function(){showBackupText();});}
   catch(e){showBackupText();}
 }
-function parseImport(txt){
-  var o=JSON.parse(txt),d=(o&&o.data)?o.data:o;
+function checkData(d){
   ["places","doctors","conds","meds","events"].forEach(function(k){if(!d||!Array.isArray(d[k]))throw new Error("missing "+k);});
   d.events.forEach(function(e){if(typeof e.ts!=="number")throw new Error("bad event");});
   seedExtras(d);
   return d;
 }
+function parseImport(txt){
+  var o=JSON.parse(txt);
+  return checkData((o&&o.data)?o.data:o);
+}
 function handleImport(txt){
   var d;
   try{d=parseImport(txt);}catch(e){toast("That is not a My Medical Record backup file.");return;}
-  openSheet({title:"Replace your data?",intro:"This backup has "+d.events.length+" entries, "+d.doctors.length+" doctors, "+d.meds.length+" medicines and "+(d.bills||[]).length+" bills. Importing replaces what is in this browser now. Export first if you want to keep the current data.",fields:[],values:{},saveLabel:"Replace my data",
+  openSheet({title:"Replace your data?",intro:"This backup has "+d.events.length+" entries, "+d.doctors.length+" doctors, "+d.meds.length+" medicines and "+(d.bills||[]).length+" bills. Importing replaces this person\u2019s record. Export first if you want to keep the current data.",fields:[],values:{},saveLabel:"Replace this record",
     save:function(){D=d;save();closeSheet();S.stack=[];S.tab="home";S.confirm=null;render(true);toast("Backup imported");}});
 }
 function vBackup(){
@@ -1007,6 +1070,7 @@ function tabbar(){
   return '<nav class="tabbar" aria-label="Main">'+t("home","Home","home")+t("people","Doctors","people")+'<button class="logbtn" data-act="new" data-kind="visit" aria-label="Log something now">'+ic("plus",26)+'<span>Log</span></button>'+t("meds","Meds","pill")+t("record","Record","file")+'</nav>';
 }
 function render(scroll){
+  if(!ACTIVE){$app.innerHTML=vFamily();renderMenu();if(scroll)window.scrollTo(0,0);renderSheet();return;}
   var topv=S.stack[S.stack.length-1], html;
   if((topv||S.tab!=="home")&&(DET.show||DET.open)){DET.show=false;DET.open=false;if(DET.timer){clearTimeout(DET.timer);DET.timer=null;}}
   if(topv)html=VIEWS[topv.v](topv.id);
@@ -1213,6 +1277,18 @@ function doAct(el){
      else{S.confirm=id;render();}break;
    case "recorded":evt(id).notRecorded=false;save();toast("Marked as recorded");render();break;
    case "to-record":S.tab="record";S.stack=[];S.seg.record="timeline";S.tfilter="torecord";render(true);break;
+   case "switch-person":
+     if(ACTIVE){save();}
+     ACTIVE=null;D=seed();resetViewState();render(true);break;
+   case "open-person":
+     var pp=famPerson(id);if(!pp)break;
+     ACTIVE=pp.id;D=pp.data;seedExtras(D);resetViewState();render(true);break;
+   case "add-person":
+     openSheet({title:"Add a person",intro:"They get their own record with the same screens. Nothing is shared with anyone else's record.",fields:[{key:"name",label:"Name",type:"text",ph:"First name"},{key:"role",label:"Who is this",type:"chips",options:[{v:"Adult",l:"Adult"},{v:"Child",l:"Child"}]}],values:{name:"",role:"Adult"},saveLabel:"Add person",
+       save:function(x){var nm=x.name.trim();if(!nm){toast("Enter a name first");return false;}var d=seed();d.name=nm;seedExtras(d);FAM.people.push({id:uid("p"),name:nm,role:x.role||"Adult",data:d});persistFam();closeSheet();render(true);toast(nm+" added");}});break;
+   case "fam-pick":var ff=document.getElementById("famFile");if(ff)ff.click();break;
+   case "fam-paste":
+     openSheet({title:"Paste backup text",intro:"Paste the text you copied from a backup.",fields:[{key:"txt",label:"Backup text",type:"textarea"}],values:{txt:""},saveLabel:"Check backup",save:function(x){if(!x.txt.trim()){toast("Paste the backup text first");return false;}closeSheet();famImport(x.txt);}});break;
    case "export-file":exportFile();break;
    case "copy-backup":copyBackup();break;
    case "pick-import":var fi=document.getElementById("importFile");if(fi)fi.click();break;
@@ -1357,6 +1433,14 @@ document.addEventListener("click",function(ev){
 });
 document.addEventListener("change",function(ev){
   var t=ev.target;
+  if(t.id==="famFile"&&t.files&&t.files[0]){
+    var rf=new FileReader();
+    rf.onload=function(){famImport(String(rf.result||""));};
+    rf.onerror=function(){toast("Could not read that file.");};
+    rf.readAsText(t.files[0]);
+    try{t.value="";}catch(e){}
+    return;
+  }
   if(t.id==="importFile"&&t.files&&t.files[0]){
     var r=new FileReader();
     r.onload=function(){handleImport(String(r.result||""));};
