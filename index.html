@@ -36,14 +36,14 @@ h1.big{font-size:28px;line-height:1.15;font-weight:700}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;margin:0 16px}
 .card.pad16{padding:16px}
 .hero{background:var(--accent);color:#fff;border-radius:20px;margin:12px 16px 0;padding:18px}
-.hero .eyebrow{font-size:12px;letter-spacing:.08em;font-weight:700;color:#CDE3E0}
+.hero .eyebrow{font-size:12px;letter-spacing:.08em;font-weight:700;color:rgba(255,255,255,.82)}
 .hero .big2{font-size:22px;font-weight:700;margin-top:6px}
-.hero .line2{color:#E3F0EE;font-size:16px}
+.hero .line2{color:rgba(255,255,255,.92);font-size:16px}
 .btnrow{display:flex;gap:10px;margin-top:14px}
 .btn{min-height:52px;border-radius:14px;border:1.5px solid var(--accent);background:transparent;color:var(--accent);font-weight:700;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none}
 .btn.primary{background:var(--accent);color:var(--accent-ink)}
 .btn.onhero{background:#fff;color:var(--accent);border-color:#fff}
-.btn.ghosthero{border-color:#CDE3E0;color:#fff}
+.btn.ghosthero{border-color:rgba(255,255,255,.7);color:#fff}
 .btn.block{width:100%}
 .btn.flex1{flex:1}
 .btn.danger{border-color:#8A3B12;color:#8A3B12}
@@ -95,6 +95,12 @@ label.f small{display:block;font-weight:400;color:var(--muted);font-size:13px}
 .sheet{width:min(440px,100%);max-height:92vh;overflow-y:auto;background:#fff;border-radius:22px 22px 0 0;padding:8px 18px 24px}
 .sheet .grab{width:44px;height:5px;border-radius:3px;background:#CBD3D0;margin:6px auto 10px}
 .sheet h2{font-size:20px}
+.sheet .strip{position:sticky;top:0;z-index:2;margin:-8px -18px 12px;padding:13px 18px;border-radius:22px 22px 0 0;color:#fff;font-weight:700;font-size:16px;background:var(--pc,var(--accent))}
+.sheet input,.sheet select,.sheet textarea{border-color:var(--pc,#B9C4C1)}
+.sheet .btn.primary{background:var(--pc,var(--accent));border-color:var(--pc,var(--accent))}
+.sheet .fchip.on{background:var(--pc,var(--accent));border-color:var(--pc,var(--accent))}
+.sheet .btn.cancelbtn{border-color:var(--pc,var(--accent));color:var(--pc,var(--accent));background:#fff}
+.sheet .btn.primary.dangerbtn{background:#8A3B12;border-color:#8A3B12;color:#fff}
 .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:#1B2A2F;color:#fff;padding:12px 18px;border-radius:12px;z-index:20;font-weight:700;max-width:90%}
 .proto{margin:14px 16px 0;font-size:13px;color:var(--muted)}
 .link{color:var(--accent);font-weight:700;background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:3px}
@@ -218,25 +224,101 @@ function seedExtras(D){
   if(!D.google)D.google={clientId:"",apiKey:""};
   if(D.allergies===undefined)D.allergies="";
   if(!D.details)D.details={address:"",phone:"",eircode:""};
-  D.places.forEach(function(p){if(p.patientNumber===undefined)p.patientNumber="";});
+  if(!D.patientNumbers)D.patientNumbers={};
+  (D.places||[]).forEach(function(p){if(p.patientNumber===undefined)p.patientNumber="";});
 }
 var D;
 /* ---------- FAMILY STORE: one record per person, one is open at a time ---------- */
-var KEY2="mymedical-family-v2",FAM,ACTIVE=null;
-function loadFam(){
-  try{var s=localStorage.getItem(KEY2);if(s){var o=JSON.parse(s);if(o&&Array.isArray(o.people)){o.people.forEach(function(p){seedExtras(p.data);});return o;}}}catch(e){}
-  var f={v:2,people:[],lastBackup:0};
-  try{var s1=localStorage.getItem(KEY);if(s1){var o1=JSON.parse(s1);if(o1&&o1.events){seedExtras(o1);f.people.push({id:uid("p"),name:o1.name||"Me",role:"Adult",data:o1});}}}catch(e){}
+var KEY2="mymedical-family-v2",KEY3="mymedical-family-v3",FAM,ACTIVE=null;
+var PAL=[{v:"teal",l:"Teal",c:"#17595A"},{v:"blue",l:"Blue",c:"#1F5FA8"},{v:"purple",l:"Purple",c:"#6B3FA0"},{v:"pink",l:"Pink",c:"#B03A74"},{v:"orange",l:"Orange",c:"#B4540A"},{v:"green",l:"Green",c:"#2E7D32"},{v:"red",l:"Red",c:"#B3261E"},{v:"slate",l:"Slate",c:"#455A64"}];
+function palHex(v){for(var i=0;i<PAL.length;i++)if(PAL[i].v===v)return PAL[i].c;return PAL[0].c;}
+function nextColor(people){
+  var used={};people.forEach(function(p){if(p.color)used[p.color]=1;});
+  for(var i=0;i<PAL.length;i++)if(!used[PAL[i].v])return PAL[i].v;
+  return PAL[people.length%PAL.length].v;
+}
+function fixColors(f){var done=[];f.people.forEach(function(p){if(!p.color||!PAL.some(function(x){return x.v===p.color;}))p.color=nextColor(done);done.push(p);});return f;}
+function loadFam(){return fixColors(loadFam0());}
+function clone(o){return JSON.parse(JSON.stringify(o));}
+function norm(t){return String(t||"").trim().toLowerCase().replace(/\s+/g," ");}
+/* Merge one person's own hospitals and doctors into the shared family list (matching by name), fix the ids their entries point to, and keep their patient numbers with them. */
+function absorb(d,F){
+  var pmap={},dmap={},pids=[],dids=[],pn={};
+  d.patientNumbers=d.patientNumbers||{};
+  (d.places||[]).forEach(function(x){
+    var old=x.id,m=null;
+    F.places.forEach(function(s2){if(!m&&((s2.id===x.id&&norm(s2.name)===norm(x.name))||(norm(s2.name)===norm(x.name)&&norm(s2.kind)===norm(x.kind))))m=s2;});
+    if(!m){m=clone(x);delete m.patientNumber;if(by(F.places,m.id))m.id=uid("pl");F.places.push(m);}
+    pmap[old]=m.id;if(pids.indexOf(m.id)<0)pids.push(m.id);
+    var num=x.patientNumber||d.patientNumbers[old];if(num)pn[m.id]=num;
+  });
+  (d.doctors||[]).forEach(function(x){
+    var old=x.id,m=null;
+    F.doctors.forEach(function(s2){if(!m&&((s2.id===x.id&&norm(s2.name)===norm(x.name))||(norm(s2.name)===norm(x.name)&&norm(s2.type)===norm(x.type))))m=s2;});
+    if(!m){m=clone(x);if(m.placeId&&pmap[m.placeId])m.placeId=pmap[m.placeId];if(by(F.doctors,m.id))m.id=uid("d");F.doctors.push(m);}
+    dmap[old]=m.id;if(dids.indexOf(m.id)<0)dids.push(m.id);
+  });
+  function remap(o){if(!o)return;if(o.placeId&&pmap[o.placeId])o.placeId=pmap[o.placeId];if(o.doctorId&&dmap[o.doctorId])o.doctorId=dmap[o.doctorId];}
+  (d.events||[]).forEach(remap);(d.meds||[]).forEach(remap);(d.bills||[]).forEach(remap);(d.chases||[]).forEach(remap);
+  d.patientNumbers=pn;delete d.places;delete d.doctors;
+  return {placeIds:pids,docIds:dids};
+}
+function loadFam0(){
+  try{var s=localStorage.getItem(KEY3);if(s){var o=JSON.parse(s);if(o&&Array.isArray(o.people)&&Array.isArray(o.places)&&Array.isArray(o.doctors)){o.people.forEach(function(p){p.placeIds=p.placeIds||[];p.docIds=p.docIds||[];seedExtras(p.data);});return o;}}}catch(e){}
+  var f={v:3,places:[],doctors:[],people:[],lastBackup:0},done=false;
+  try{var s2=localStorage.getItem(KEY2);if(s2){var o2=JSON.parse(s2);if(o2&&Array.isArray(o2.people)){f.lastBackup=o2.lastBackup||0;o2.people.forEach(function(p){seedExtras(p.data);var r=absorb(p.data,f);f.people.push({id:p.id||uid("p"),name:p.name||"",role:p.role||"Adult",color:p.color,emoji:p.emoji||"",placeIds:r.placeIds,docIds:r.docIds,data:p.data});});done=true;}}}catch(e){}
+  if(!done){try{var s1=localStorage.getItem(KEY);if(s1){var o1=JSON.parse(s1);if(o1&&o1.events){seedExtras(o1);var r1=absorb(o1,f);f.people.push({id:uid("p"),name:o1.name||"Me",role:"Adult",emoji:"",placeIds:r1.placeIds,docIds:r1.docIds,data:o1});}}}catch(e){}}
   return f;
 }
-function persistFam(){try{localStorage.setItem(KEY2,JSON.stringify(FAM));}catch(e){}}
+function famStore(){
+  return {v:3,places:FAM.places,doctors:FAM.doctors,lastBackup:FAM.lastBackup||0,people:FAM.people.map(function(p){
+    var d={};Object.keys(p.data).forEach(function(k){if(k!=="places"&&k!=="doctors")d[k]=p.data[k];});
+    return {id:p.id,name:p.name,role:p.role,color:p.color,emoji:p.emoji||"",placeIds:p.placeIds||[],docIds:p.docIds||[],data:d};
+  })};
+}
+function persistFam(){try{localStorage.setItem(KEY3,JSON.stringify(famStore()));}catch(e){}}
 function famPerson(id){return by(FAM.people,id);}
+/* Which shared doctors and places a person cannot untick, because their entries use them. */
+function lockedFor(p){
+  var d=p.data,pl2={},dc={};
+  function ref(o){if(!o)return;if(o.placeId)pl2[o.placeId]=1;if(o.doctorId)dc[o.doctorId]=1;}
+  [d.events,d.meds,d.bills,d.chases].forEach(function(a){(a||[]).forEach(ref);});
+  FAM.doctors.forEach(function(x){if((dc[x.id]||(p.docIds||[]).indexOf(x.id)>=0)&&x.placeId)pl2[x.placeId]=1;});
+  return {places:pl2,doctors:dc};
+}
+/* Fill the open person's own doctor and place lists from the shared list. */
+function hydrate(p){
+  var d=p.data,L=lockedFor(p),ds={},ps={};
+  d.patientNumbers=d.patientNumbers||{};
+  (p.docIds||[]).forEach(function(i){ds[i]=1;});Object.keys(L.doctors).forEach(function(i){ds[i]=1;});
+  (p.placeIds||[]).forEach(function(i){ps[i]=1;});Object.keys(L.places).forEach(function(i){ps[i]=1;});
+  d.doctors=FAM.doctors.filter(function(x){return ds[x.id];}).map(clone);
+  d.places=FAM.places.filter(function(x){return ps[x.id];}).map(function(x){var c=clone(x);c.patientNumber=d.patientNumbers[x.id]||"";return c;});
+}
+/* Write the open person's edits back to the shared list. Patient numbers stay with the person. */
+function syncShared(){
+  var p=ACTIVE?famPerson(ACTIVE):null;if(!p)return;
+  D.patientNumbers=D.patientNumbers||{};
+  var pids=[],dids=[];
+  (D.places||[]).forEach(function(x){
+    var c=clone(x);delete c.patientNumber;
+    if(x.patientNumber)D.patientNumbers[x.id]=x.patientNumber;else delete D.patientNumbers[x.id];
+    var sh=by(FAM.places,x.id);if(sh)Object.keys(c).forEach(function(k){sh[k]=c[k];});else FAM.places.push(c);
+    pids.push(x.id);
+  });
+  (D.doctors||[]).forEach(function(x){
+    var c=clone(x);
+    var sh=by(FAM.doctors,x.id);if(sh)Object.keys(c).forEach(function(k){sh[k]=c[k];});else FAM.doctors.push(c);
+    dids.push(x.id);
+  });
+  p.placeIds=pids;p.docIds=dids;
+}
 function save(){
   if(ACTIVE){var p=famPerson(ACTIVE);if(p)p.data=D;}
-  persistFam();
+  syncShared();persistFam();
 }
 FAM=loadFam();D=seed();
-try{if(FAM.people.length&&!localStorage.getItem(KEY2))persistFam();}catch(e){}
+try{if(FAM.people.length&&!localStorage.getItem(KEY3))persistFam();}catch(e){}
 
 function by(list,id){for(var i=0;i<list.length;i++)if(list[i].id===id)return list[i];return null;}
 function doc(id){return by(D.doctors,id);} function pl(id){return by(D.places,id);}
@@ -308,7 +390,7 @@ function vHome(){
   out+=detailsHtml();
   if(nx){
     var d=doc(nx.doctorId),p=pl(nx.placeId);
-    out+='<div class="hero"><div class="eyebrow">NEXT APPOINTMENT</div><div class="big2">'+dStamp(nx.ts)+'</div><div class="line2">'+esc(d?d.name+(d.type?" · "+d.type:""):"No doctor chosen")+'</div><div class="line2" style="opacity:.85">'+esc(nx.title)+(p?" · "+esc(p.name):"")+(nx.virtual?' <span class="chip" style="background:#fff;color:#0F4546;margin-left:6px">Virtual</span>':'')+'</div>'+
+    out+='<div class="hero"><div class="eyebrow">NEXT APPOINTMENT</div><div class="big2">'+dStamp(nx.ts)+'</div><div class="line2">'+esc(d?d.name+(d.type?" · "+d.type:""):"No doctor chosen")+'</div><div class="line2" style="opacity:.85">'+esc(nx.title)+(p?" · "+esc(p.name):"")+(nx.virtual?' <span class="chip" style="background:#fff;color:var(--accent-soft-ink);margin-left:6px">Virtual</span>':'')+'</div>'+
       '<div class="btnrow">'+(d?'<button class="btn onhero flex1" data-act="open" data-v="doctor" data-id="'+d.id+'">Open visit sheet</button>':'<button class="btn onhero flex1" data-act="open" data-v="event" data-id="'+nx.id+'">Open</button>')+
       (p?'<a class="btn ghosthero" href="'+mapUrl(p)+'" target="_blank" rel="noopener">Directions</a>':'')+'</div></div>';
   }else{
@@ -365,6 +447,7 @@ function vPeople(){
     var lv=lastVisit(d.id),p=pl(d.placeId);
     return '<button class="row" data-act="open" data-v="doctor" data-id="'+d.id+'"><span class="avatar">'+esc(initials(d.name))+'</span><span class="grow"><span class="name" style="display:block">'+esc(d.name)+'</span><span class="meta">'+esc(d.type)+(p?" · "+esc(p.name):"")+'</span><span class="meta" style="display:block">'+(lv?"Last visit "+rel(lv.ts):"No visits logged")+'</span></span><span style="color:var(--muted)">'+ic("chev",18)+'</span></button>';
   }).join("")||'<div class="empty">No doctors of this type yet.</div>');
+  out+='<div class="pad" style="margin-top:14px"><button class="btn block" data-act="pick-doctors">Choose which doctors apply</button></div>';
   return out;
 }
 function placeRow(p){
@@ -374,11 +457,12 @@ function placeRow(p){
 function vPlaces(){
   var out=top("Hospitals and places",'<button class="iconbtn solid" data-act="add-place" aria-label="Add a hospital or place">'+ic("plus",24)+'</button>');
   out+='<div style="height:6px"></div>'+listCard(D.places.map(placeRow).join("")||'<div class="empty">No places yet.</div>');
+  out+='<div class="pad" style="margin-top:14px"><button class="btn block" data-act="pick-places">Choose which places apply</button></div>';
   return out;
 }
 function pnHtml(p){
-  if(p.patientNumber)return '<div class="pnbox"><div><div class="lbl" style="color:#35585a">Your patient number</div><div class="pnum">'+esc(p.patientNumber)+'</div></div><button class="btn primary" style="min-height:48px" data-act="copy" data-text="'+esc(p.patientNumber)+'">'+ic("copy",18)+' Copy</button></div>';
-  return '<div class="pnbox"><div><div class="lbl" style="color:#35585a">Patient number</div><div style="font-weight:700">Not added yet</div></div><button class="btn" style="min-height:48px" data-act="edit-place" data-id="'+p.id+'">Add</button></div>';
+  if(p.patientNumber)return '<div class="pnbox"><div><div class="lbl" style="color:var(--accent-soft-ink)">Your patient number</div><div class="pnum">'+esc(p.patientNumber)+'</div></div><button class="btn primary" style="min-height:48px" data-act="copy" data-text="'+esc(p.patientNumber)+'">'+ic("copy",18)+' Copy</button></div>';
+  return '<div class="pnbox"><div><div class="lbl" style="color:var(--accent-soft-ink)">Patient number</div><div style="font-weight:700">Not added yet</div></div><button class="btn" style="min-height:48px" data-act="edit-place" data-id="'+p.id+'">Add</button></div>';
 }
 
 /* ---------- DOCTOR (visit sheet) ---------- */
@@ -396,7 +480,7 @@ function vDoctor(id){
     (d.email?'<a class="act" href="mailto:'+esc(d.email)+'">'+ic("mail",20)+'Email</a>':'<span class="act" style="color:var(--muted)">'+ic("mail",20)+'No email</span>')+'</div></div>';
   if(nx){
     var np=pl(nx.placeId);
-    out+='<div class="hero" style="margin-top:12px;padding:12px 16px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><div><div class="eyebrow">NEXT APPOINTMENT</div><div style="font-weight:700;font-size:17px">'+dStamp(nx.ts)+'</div></div>'+(nx.virtual?'<span class="chip" style="background:#fff;color:#0F4546">Virtual</span>':'')+'</div><div class="line2" style="margin-top:4px;opacity:.9">'+esc(nx.title)+(np?" · "+esc(np.name):"")+'</div></div>';
+    out+='<div class="hero" style="margin-top:12px;padding:12px 16px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center"><div><div class="eyebrow">NEXT APPOINTMENT</div><div style="font-weight:700;font-size:17px">'+dStamp(nx.ts)+'</div></div>'+(nx.virtual?'<span class="chip" style="background:#fff;color:var(--accent-soft-ink)">Virtual</span>':'')+'</div><div class="line2" style="margin-top:4px;opacity:.9">'+esc(nx.title)+(np?" · "+esc(np.name):"")+'</div></div>';
     var nl=safeUrl(nx.letterUrl),nf=nx.files||[];
     if(nx.notes||nl||nf.length){
       out+='<div class="card" style="margin-top:12px;overflow:hidden">'+(nx.notes?'<div class="pad16"><p class="note">'+esc(nx.notes)+'</p></div>':'')+
@@ -842,6 +926,23 @@ function copyText(t){
   try{navigator.clipboard.writeText(t).then(function(){toast("Copied "+t);},function(){toast("Could not copy. The number is "+t);});}
   catch(x){toast("Could not copy. The number is "+t);}
 }
+/* ---------- EMOJI FOR THE NAME CIRCLE ---------- */
+var EMO=["\uD83D\uDE42","\uD83D\uDE00","\uD83D\uDE0E","\uD83E\uDD13","\uD83D\uDC68","\uD83D\uDC69","\uD83D\uDC66","\uD83D\uDC67","\uD83D\uDC76","\uD83E\uDDD3","\uD83D\uDC3B","\uD83D\uDC3C","\uD83E\uDD8A","\uD83D\uDC31","\uD83D\uDC36","\uD83D\uDC38","\uD83E\uDD84","\uD83D\uDC30","\u2B50","\u2764\uFE0F","\u26BD","\uD83C\uDFA8","\uD83D\uDE80","\uD83C\uDF08"];
+function emoSplit(t){
+  t=String(t||"").replace(/\s+/g,"");
+  try{
+    if(window.Intl&&Intl.Segmenter){return Array.from(new Intl.Segmenter(undefined,{granularity:"grapheme"}).segment(t),function(x){return x.segment;});}
+  }catch(e){}
+  return Array.from(t);
+}
+function emoClip(t){return emoSplit(t).slice(0,2).join("");}
+function emoOptions(){return EMO.map(function(e){return {v:e,l:e};}).concat([{v:"__clear",l:"Clear"}]);}
+function emoFields(){return [{key:"emoji",label:"Emoji (optional, up to two)",type:"text",ph:"Pick below or use your emoji keyboard"},{key:"pick",label:"Quick picks",type:"chips",options:emoOptions()}];}
+function emoChange(k,v){
+  if(k==="pick"){if(v.pick==="__clear")v.emoji="";else v.emoji=emoClip((v.emoji||"")+v.pick);v.pick="";}
+  return v;
+}
+function avatarInner(p){return p.emoji?esc(p.emoji):esc(initials(personName(p)).toUpperCase()||"?");}
 /* ---------- WHO'S THIS FOR (opens first) ---------- */
 function resetViewState(){
   S.tab="home";S.stack=[];S.sheet=null;S.menu=false;S.confirm=null;S.seg={people:"doctors",record:"summary"};
@@ -851,14 +952,14 @@ function resetViewState(){
 function personName(p){return (p.data&&p.data.name)||p.name||"Unnamed";}
 function nextApptTs(d){var n=Date.now(),b=0;(d.events||[]).forEach(function(e){if(e.kind==="appointment"&&e.ts>=n&&(!b||e.ts<b))b=e.ts;});return b;}
 function vFamily(){
-  var out='<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.02</span></span></header>';
+  var out='<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.09</span></span></header>';
   out+='<div class="pad" style="padding-top:6px"><h1 class="big">Who is this for?</h1><p class="sub" style="margin-top:4px">Tap a person to open their record.</p></div>';
   if(!FAM.people.length){
     out+='<div class="card pad16" style="margin-top:12px"><b>No one added yet</b><p class="sub" style="margin-top:4px">Add a person, or import a backup file to bring in an existing record.</p></div>';
   }else{
     out+='<div style="margin-top:12px">'+listCard(FAM.people.map(function(p){
       var nx=nextApptTs(p.data),nm=personName(p);
-      return '<button class="row" data-act="open-person" data-id="'+esc(p.id)+'"><span class="avatar">'+esc(initials(nm).toUpperCase()||"?")+'</span><span class="grow"><span class="name" style="display:block">'+esc(nm)+'</span><span class="meta">'+esc(p.role||"Adult")+(nx?' \u00B7 Next: '+esc(dStamp(nx)):'')+'</span></span></button>';
+      return '<button class="row" data-act="open-person" data-id="'+esc(p.id)+'"><span class="avatar" style="background:'+palHex(p.color)+';color:#fff'+(p.emoji?(emoSplit(p.emoji).length>1?';font-size:16px;white-space:nowrap;letter-spacing:-1px':';font-size:22px'):'')+'">'+avatarInner(p)+'</span><span class="grow"><span class="name" style="display:block">'+esc(nm)+'</span><span class="meta">'+esc(p.role||"Adult")+(nx?' \u00B7 Next: '+esc(dStamp(nx)):'')+'</span></span></button>';
     }).join(""))+'</div>';
   }
   out+='<div class="pad" style="margin-top:16px"><button class="btn primary block" data-act="add-person">Add a person</button></div>';
@@ -873,22 +974,35 @@ function vFamily(){
     '<p class="sub" style="margin:0">A file from one person adds them to the family. A whole-family file replaces everyone.</p></div>';
   return out+'<div style="height:40px"></div>';
 }
+function buildFamily(o,v3){
+  var F={v:3,places:[],doctors:[],people:[],lastBackup:0};
+  if(v3){F.places=clone(o.places);F.doctors=clone(o.doctors);F.places.forEach(function(x){if(!x||!x.id)throw new Error("bad place");});F.doctors.forEach(function(x){if(!x||!x.id)throw new Error("bad doctor");});}
+  o.people.forEach(function(p0){
+    if(!p0||!p0.data)throw new Error("bad");
+    var p=clone(p0),np={id:p.id||uid("p"),name:p.name||"",role:p.role||"Adult",color:p.color,emoji:emoClip(p.emoji)};
+    if(v3){np.data=checkCore(p.data);np.placeIds=p.placeIds||[];np.docIds=p.docIds||[];}
+    else{var d=checkData(p.data),r=absorb(d,F);np.data=d;np.placeIds=r.placeIds;np.docIds=r.docIds;}
+    F.people.push(np);
+  });
+  return fixColors(F);
+}
 function famImport(txt){
   var o;try{o=JSON.parse(txt);}catch(e){toast("That is not a backup file.");return;}
   if(o&&Array.isArray(o.people)){
-    var ps;try{ps=o.people.map(function(p){if(!p||!p.data)throw new Error("bad");return {id:p.id||uid("p"),name:p.name||"",role:p.role||"Adult",data:checkData(p.data)};});}catch(e){toast("That family backup file is not readable.");return;}
-    openSheet({title:"Replace the whole family?",intro:"This file has "+ps.length+" "+(ps.length===1?"person":"people")+": "+ps.map(personName).join(", ")+". Importing replaces everyone in this browser now. Back up first if you want to keep the current records.",fields:[],values:{},saveLabel:"Replace everyone",
-      save:function(){FAM.people=ps;persistFam();closeSheet();render(true);toast("Family backup imported");}});
+    var v3=Array.isArray(o.places)&&Array.isArray(o.doctors),built;
+    try{built=buildFamily(o,v3);}catch(e){toast("That family backup file is not readable.");return;}
+    openSheet({strip:function(){return "Restoring into the whole family";},title:"Replace the whole family?",intro:"This file has "+built.people.length+" "+(built.people.length===1?"person":"people")+": "+built.people.map(personName).join(", ")+", with "+built.doctors.length+" doctors and "+built.places.length+" places in the shared list. Importing replaces everyone in this browser now. Back up first if you want to keep the current records.",fields:[],values:{},saveLabel:"Replace everyone",
+      save:function(){FAM=built;FAM.lastBackup=FAM.lastBackup||0;persistFam();closeSheet();render(true);toast("Family backup imported");}});
     return;
   }
   var d;try{d=parseImport(txt);}catch(e){toast("That is not a My Medical Record backup file.");return;}
   var nm=d.name||"Imported person";
-  openSheet({title:"Add "+nm+" to the family?",intro:"This file has "+d.events.length+" entries, "+d.doctors.length+" doctors, "+d.meds.length+" medicines and "+(d.bills||[]).length+" bills. It is added as a new person. Nobody else is changed.",fields:[],values:{},saveLabel:"Add person",
-    save:function(){FAM.people.push({id:uid("p"),name:nm,role:"Adult",data:d});persistFam();closeSheet();render(true);toast(nm+" added");}});
+  openSheet({title:"Add "+nm+" to the family?",intro:"This file has "+d.events.length+" entries, "+d.doctors.length+" doctors, "+d.meds.length+" medicines and "+(d.bills||[]).length+" bills. It is added as a new person. Doctors and places that are already in the family list are matched by name, not duplicated. Nobody else is changed.",fields:[],values:{},saveLabel:"Add person",
+    save:function(){var r=absorb(d,FAM);FAM.people.push({id:uid("p"),name:nm,role:"Adult",color:nextColor(FAM.people),emoji:"",placeIds:r.placeIds,docIds:r.docIds,data:d});persistFam();closeSheet();render(true);toast(nm+" added");}});
 }
 function appbar(){
   var n=needBills().length+openChases().length;
-  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.02</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
+  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.09</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
 }
 function renderMenu(){
   var el=document.getElementById("menu");
@@ -965,7 +1079,7 @@ function editFolder(){
 
 /* ---------- BACKUP & RESTORE ---------- */
 function exportObj(){
-  if(!ACTIVE)return {app:"my-family-medical",version:2,exportedAt:new Date().toISOString(),people:FAM.people.map(function(p){return {id:p.id,name:p.name,role:p.role,data:p.data};})};
+  if(!ACTIVE){var fs=famStore();return {app:"my-family-medical",version:3,exportedAt:new Date().toISOString(),places:fs.places,doctors:fs.doctors,people:fs.people};}
   return {app:"my-medical-record",version:1,exportedAt:new Date().toISOString(),data:D};
 }
 function exportText(){return JSON.stringify(exportObj(),null,2);}
@@ -1022,7 +1136,7 @@ function exportFile(){
   });
 }
 function showBackupText(intro){
-  openSheet({title:"Backup as text",intro:intro||"Select all the text below, copy it, and keep it somewhere safe.",fields:[{key:"txt",label:"Backup text",type:"textarea"}],values:{txt:exportText()},saveLabel:"Done",noFocus:true,save:function(){markBackup();closeSheet();render();}});
+  openSheet({strip:function(){return ACTIVE?"Backing up "+(D.name||"this person"):"Backing up the whole family";},title:"Backup as text",intro:intro||"Select all the text below, copy it, and keep it somewhere safe.",fields:[{key:"txt",label:"Backup text",type:"textarea"}],values:{txt:exportText()},saveLabel:"Done",noFocus:true,save:function(){markBackup();closeSheet();render();}});
   setTimeout(function(){var t=document.getElementById("f_txt");if(t){t.style.minHeight="260px";t.select();}},30);
 }
 function copyBackup(){
@@ -1030,11 +1144,15 @@ function copyBackup(){
   try{navigator.clipboard.writeText(txt).then(function(){markBackup();toast("Backup copied. Paste it into a note or file.");render();},function(){showBackupText();});}
   catch(e){showBackupText();}
 }
-function checkData(d){
-  ["places","doctors","conds","meds","events"].forEach(function(k){if(!d||!Array.isArray(d[k]))throw new Error("missing "+k);});
+function checkCore(d){
+  ["conds","meds","events"].forEach(function(k){if(!d||!Array.isArray(d[k]))throw new Error("missing "+k);});
   d.events.forEach(function(e){if(typeof e.ts!=="number")throw new Error("bad event");});
   seedExtras(d);
   return d;
+}
+function checkData(d){
+  ["places","doctors"].forEach(function(k){if(!d||!Array.isArray(d[k]))throw new Error("missing "+k);});
+  return checkCore(d);
 }
 function parseImport(txt){
   var o=JSON.parse(txt);
@@ -1043,8 +1161,8 @@ function parseImport(txt){
 function handleImport(txt){
   var d;
   try{d=parseImport(txt);}catch(e){toast("That is not a My Medical Record backup file.");return;}
-  openSheet({title:"Replace your data?",intro:"This backup has "+d.events.length+" entries, "+d.doctors.length+" doctors, "+d.meds.length+" medicines and "+(d.bills||[]).length+" bills. Importing replaces this person\u2019s record. Export first if you want to keep the current data.",fields:[],values:{},saveLabel:"Replace this record",
-    save:function(){D=d;save();closeSheet();S.stack=[];S.tab="home";S.confirm=null;render(true);toast("Backup imported");}});
+  openSheet({strip:function(){return "Restoring into "+(D.name||"this person");},title:"Replace your data?",intro:"This backup has "+d.events.length+" entries, "+d.doctors.length+" doctors, "+d.meds.length+" medicines and "+(d.bills||[]).length+" bills. Importing replaces this person\u2019s record. Export first if you want to keep the current data.",fields:[],values:{},saveLabel:"Replace this record",
+    save:function(){var hp=famPerson(ACTIVE),r=absorb(d,FAM);hp.placeIds=r.placeIds;hp.docIds=r.docIds;hp.data=d;D=d;hydrate(hp);save();closeSheet();S.stack=[];S.tab="home";S.confirm=null;render(true);toast("Backup imported");}});
 }
 function vBackup(){
   var out=top("Backup and restore");
@@ -1069,7 +1187,19 @@ function tabbar(){
   function t(k,l,i){return '<button class="tab '+(S.tab===k&&!S.stack.length?"on":"")+'" data-act="tab" data-v="'+k+'">'+ic(i,24)+'<span>'+l+'</span></button>';}
   return '<nav class="tabbar" aria-label="Main">'+t("home","Home","home")+t("people","Doctors","people")+'<button class="logbtn" data-act="new" data-kind="visit" aria-label="Log something now">'+ic("plus",26)+'<span>Log</span></button>'+t("meds","Meds","pill")+t("record","Record","file")+'</nav>';
 }
+function mixHex(h,t,a){
+  function g(x,i){return parseInt(x.slice(1+i*2,3+i*2),16);}
+  var o="#";for(var i=0;i<3;i++){var v=Math.round(g(h,i)*(1-a)+g(t,i)*a);o+=(v<16?"0":"")+v.toString(16);}return o.toUpperCase();
+}
+function applyTheme(){
+  try{
+    var de=document.documentElement;if(!de||!de.style)return;
+    if(ACTIVE){var c=palHex((famPerson(ACTIVE)||{}).color);de.style.setProperty("--accent",c);de.style.setProperty("--accent-soft",mixHex(c,"#FFFFFF",0.86));de.style.setProperty("--accent-soft-ink",mixHex(c,"#000000",0.4));}
+    else{de.style.removeProperty("--accent");de.style.removeProperty("--accent-soft");de.style.removeProperty("--accent-soft-ink");}
+  }catch(e){}
+}
 function render(scroll){
+  applyTheme();
   if(!ACTIVE){$app.innerHTML=vFamily();renderMenu();if(scroll)window.scrollTo(0,0);renderSheet();return;}
   var topv=S.stack[S.stack.length-1], html;
   if((topv||S.tab!=="home")&&(DET.show||DET.open)){DET.show=false;DET.open=false;if(DET.timer){clearTimeout(DET.timer);DET.timer=null;}}
@@ -1083,8 +1213,30 @@ function render(scroll){
 
 /* ---------- sheets (forms) ---------- */
 function opts(list,none){var o=none?[{v:"",l:none}]:[];list.forEach(function(x){o.push(x);});return o;}
-function docOpts(){return opts(D.doctors.map(function(d){return {v:d.id,l:d.name+" ("+d.type+")"};}),"Nobody / not sure");}
-function placeOpts(){return opts(D.places.map(function(p){return {v:p.id,l:p.name};}),"No place");}
+function docOpts(){return opts(D.doctors.map(function(d){return {v:d.id,l:d.name+" ("+d.type+")"};}).concat([{v:"__new",l:"+ Add a new doctor..."}]),"Nobody / not sure");}
+function placeOpts(){return opts(D.places.map(function(p){return {v:p.id,l:p.name};}).concat([{v:"__new",l:"+ Add a new hospital or place..."}]),"No place");}
+/* Add a doctor or place without leaving the form you are on. The form you were filling in comes back with the new one chosen. */
+function refreshOpts(cfg){(cfg.fields||[]).forEach(function(f){if(f.type!=="select")return;if(f.key==="doctorId")f.options=docOpts();else if(f.key==="placeId")f.options=placeOpts();});}
+function addInline(kind,key,v){
+  var parent=S.sheet,isD=kind==="doctor";
+  parent.values=v;
+  var base=isD?{name:"",type:"GP",placeId:(v.placeId&&v.placeId!=="__new")?v.placeId:"",phone:""}:{name:"",kind:"Hospital",address:"",phone:""};
+  var fields=isD?[{key:"name",label:"Name",type:"text",ph:"e.g. Dr. Jane Murphy"},{key:"type",label:"Type of doctor",type:"select",options:strOpts(DTYPES)},{key:"placeId",label:"Hospital or place",type:"select",options:placeOpts()},{key:"phone",label:"Phone",type:"tel"}]
+    :[{key:"name",label:"Name",type:"text",ph:"e.g. St. Brendan's Hospital"},{key:"kind",label:"Kind of place",type:"select",options:strOpts(PKINDS)},{key:"address",label:"Address",type:"text"},{key:"phone",label:"Phone",type:"tel"}];
+  openSheet({parent:parent,title:isD?"New doctor":"New hospital or place",intro:"Added to the family list and ticked for this person. Cancel takes you back to what you were filling in.",fields:fields,values:base,saveLabel:isD?"Add doctor":"Add place",
+    save:function(x){
+      if(!x.name.trim()){toast("Add a name first");return false;}
+      x.name=x.name.trim();
+      if(isD){x.id=uid("d");x.notes="";x.raise=[];if(x.placeId==="__new")x.placeId="";D.doctors.push(x);}
+      else{x.id=uid("p");x.patientNumber="";D.places.push(x);}
+      save();
+      var pv=parent.values;pv[key]=x.id;
+      refreshOpts(parent);
+      if(parent.onChange)pv=parent.onChange(key,pv)||pv;
+      parent.values=pv;
+      S.sheet=parent;renderSheet();toast(isD?"Doctor added":"Place added");
+    }});
+}
 function condOpts(){return opts(D.conds.map(function(c){return {v:c.id,l:c.name};}),"Not linked");}
 function strOpts(a){return a.map(function(x){return {v:x,l:x};});}
 
@@ -1110,11 +1262,11 @@ function dictate(key){
   r.onend=function(){if(REC===r){REC=null;micLabel(false);}};
   try{r.start();REC=r;micLabel(true);toast("Listening. Tap Stop dictating when done.");}catch(e){toast("Could not start dictation.");}
 }
-function closeSheet(){stopDictate();S.sheet=null;renderSheet();}
+function closeSheet(){stopDictate();var pr=S.sheet&&S.sheet.parent;S.sheet=pr||null;renderSheet();}
 function fieldHtml(f,v){
   var id="f_"+f.key,val=v[f.key],h='<label class="f" for="'+id+'">'+esc(f.label)+(f.hint?'<small>'+esc(f.hint)+'</small>':'')+'</label><div class="fieldbox">';
   if(f.type==="chips"){
-    h='<div class="lbl" style="margin-top:14px">'+esc(f.label)+'</div><div class="chips" style="margin-top:8px" id="'+id+'">'+f.options.map(function(o){return '<button type="button" class="fchip '+(val===o.v?"on":"")+'" data-act="chip" data-key="'+f.key+'" data-val="'+o.v+'" aria-pressed="'+(val===o.v)+'">'+esc(o.l)+'</button>';}).join("")+'</div>';
+    h='<div class="lbl" style="margin-top:14px">'+esc(f.label)+'</div><div class="chips" style="margin-top:8px" id="'+id+'">'+f.options.map(function(o){return '<button type="button" class="fchip '+(val===o.v?"on":"")+'" data-act="chip" data-key="'+f.key+'" data-val="'+o.v+'" aria-pressed="'+(val===o.v)+'">'+(o.c?'<span style="display:inline-block;width:12px;height:12px;border-radius:6px;background:'+o.c+';margin-right:6px;vertical-align:-1px"></span>':'')+esc(o.l)+'</button>';}).join("")+'</div>';
     return h;
   }
   if(f.type==="check")return '<label class="f" style="display:flex;align-items:center;gap:12px;min-height:48px"><input id="'+id+'" type="checkbox" style="width:26px;height:26px;min-height:0;flex:none"'+(val?' checked':'')+'><span>'+esc(f.label)+(f.hint?'<small>'+esc(f.hint)+'</small>':'')+'</span></label>';
@@ -1144,10 +1296,14 @@ function collect(){
 function renderSheet(){
   var c=S.sheet;
   if(!c){$layer.innerHTML="";return;}
-  var html='<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="'+esc(c.title)+'"><div class="grab"></div><div style="display:flex;justify-content:space-between;align-items:center"><h2>'+esc(c.title)+'</h2><button class="textbtn" data-act="close-sheet">Cancel</button></div>'+
+  var pc="",who="The whole family",pr=ACTIVE?famPerson(ACTIVE):null;
+  if(pr){pc=palHex(pr.color);who=(pr.emoji?pr.emoji+" ":"")+(D.name||pr.name||"This person");}
+  if(c.colorPreview&&c.values&&c.values.color)pc=palHex(c.values.color);
+  if(c.strip)who=c.strip();
+  var html='<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="'+esc(c.title)+'"'+(pc?' style="--pc:'+pc+'"':'')+'><div class="strip">'+esc(who)+'</div><div style="display:flex;justify-content:space-between;align-items:center"><h2>'+esc(c.title)+'</h2></div>'+
     (c.intro?'<p class="sub" style="margin-top:4px">'+esc(c.intro)+'</p>':'')+
     c.fields.filter(function(f){return !f.showIf||f.showIf(c.values);}).map(function(f){return fieldHtml(f,c.values);}).join("")+
-    '<button class="btn primary block" style="margin-top:20px" data-act="save-sheet">'+esc(c.saveLabel||"Save")+'</button></div></div>';
+    (c.footer?c.footer():'')+'<div class="btnrow" style="margin-top:20px"><button type="button" class="btn cancelbtn flex1" data-act="close-sheet">Cancel</button><button type="button" class="btn primary flex1'+(c.danger?' dangerbtn':'')+'" data-act="save-sheet">'+esc(c.saveLabel||"Save")+'</button></div></div></div>';
   $layer.innerHTML=html;
   var first=$layer.querySelector("input[type=text],textarea");if(first&&!c.noFocus)first.focus({preventScroll:true});
 }
@@ -1277,23 +1433,42 @@ function doAct(el){
      else{S.confirm=id;render();}break;
    case "recorded":evt(id).notRecorded=false;save();toast("Marked as recorded");render();break;
    case "to-record":S.tab="record";S.stack=[];S.seg.record="timeline";S.tfilter="torecord";render(true);break;
+   case "remove-ask":
+     var rp=famPerson(ACTIVE);if(!rp)break;
+     var rn=D.name||rp.name||"this person";
+     openSheet({danger:true,title:"Remove "+rn+"?",intro:"Are you sure? This deletes "+rn+"\u2019s whole record from this browser: every appointment, entry, doctor, medicine, bill and note. It cannot be undone. Save a backup first if you might want it back.",fields:[],values:{},
+       footer:function(){return '<button type="button" class="btn block" style="margin-top:18px" data-act="export-file">'+ic("down",20)+' Save a backup of '+esc(rn)+' first</button>';},
+       saveLabel:"Yes, remove "+rn,
+       save:function(){var gone=rn;FAM.people=FAM.people.filter(function(p){return p.id!==ACTIVE;});ACTIVE=null;D=seed();persistFam();resetViewState();render(true);toast(gone+" removed");}});break;
+   case "pick-doctors":case "pick-places":
+     var kp=famPerson(ACTIVE);if(!kp)break;
+     save();
+     var isD=a==="pick-doctors",kL=lockedFor(kp),kList=(isD?FAM.doctors:FAM.places).slice().sort(function(x,y){return (norm(isD?x.type:x.kind)<norm(isD?y.type:y.kind)?-1:norm(isD?x.type:x.kind)>norm(isD?y.type:y.kind)?1:0)||(norm(x.name)<norm(y.name)?-1:1);}),kn=D.name||kp.name||"this person";
+     if(!kList.length){toast(isD?"No doctors in the family list yet. Add one with the plus button first.":"No places in the family list yet. Add one first.");break;}
+     var kf=[],kv={},kids=isD?kp.docIds:kp.placeIds,klock=isD?kL.doctors:kL.places;
+     kList.forEach(function(x){kf.push({key:"k_"+x.id,label:x.name+" ("+(isD?x.type:x.kind)+")"+(klock[x.id]?" \u2013 in use":""),type:"check"});kv["k_"+x.id]=kids.indexOf(x.id)>=0||!!klock[x.id];});
+     openSheet({title:isD?"Doctors for "+kn:"Places for "+kn,intro:(isD?"Tick the doctors who see "+kn+". ":"Tick the hospitals and places that apply to "+kn+". ")+"Unticked ones stay in the family list for everyone else. Anything already used in "+kn+"\u2019s entries stays ticked.",fields:kf,values:kv,saveLabel:"Save",
+       save:function(x){
+         var ids=kList.filter(function(q){return x["k_"+q.id]||klock[q.id];}).map(function(q){return q.id;});
+         if(isD)kp.docIds=ids;else kp.placeIds=ids;
+         hydrate(kp);persistFam();closeSheet();toast(isD?"Doctors updated":"Places updated");render();}});break;
    case "switch-person":
-     if(ACTIVE){save();}
+     if(ACTIVE){save();var sp=famPerson(ACTIVE);if(sp){delete sp.data.places;delete sp.data.doctors;}}
      ACTIVE=null;D=seed();resetViewState();render(true);break;
    case "open-person":
      var pp=famPerson(id);if(!pp)break;
-     ACTIVE=pp.id;D=pp.data;seedExtras(D);resetViewState();render(true);break;
+     hydrate(pp);ACTIVE=pp.id;D=pp.data;seedExtras(D);resetViewState();render(true);break;
    case "add-person":
-     openSheet({title:"Add a person",intro:"They get their own record with the same screens. Nothing is shared with anyone else's record.",fields:[{key:"name",label:"Name",type:"text",ph:"First name"},{key:"role",label:"Who is this",type:"chips",options:[{v:"Adult",l:"Adult"},{v:"Child",l:"Child"}]}],values:{name:"",role:"Adult"},saveLabel:"Add person",
-       save:function(x){var nm=x.name.trim();if(!nm){toast("Enter a name first");return false;}var d=seed();d.name=nm;seedExtras(d);FAM.people.push({id:uid("p"),name:nm,role:x.role||"Adult",data:d});persistFam();closeSheet();render(true);toast(nm+" added");}});break;
+     openSheet({colorPreview:true,strip:function(){return "New person";},title:"Add a person",intro:"They get their own record with the same screens. Hospitals and places start ticked from the family list. Doctors start unticked.",fields:[{key:"name",label:"Name",type:"text",ph:"First name"},{key:"role",label:"Who is this",type:"chips",options:[{v:"Adult",l:"Adult"},{v:"Child",l:"Child"}]}].concat(emoFields()).concat([{key:"color",label:"Colour",type:"chips",options:PAL}]),values:{name:"",role:"Adult",emoji:"",pick:"",color:nextColor(FAM.people)},onChange:emoChange,saveLabel:"Add person",
+       save:function(x){var nm=x.name.trim();if(!nm){toast("Enter a name first");return false;}var d=seed();d.name=nm;seedExtras(d);FAM.people.push({id:uid("p"),name:nm,role:x.role||"Adult",color:x.color||nextColor(FAM.people),emoji:emoClip(x.emoji),placeIds:FAM.places.map(function(q){return q.id;}),docIds:[],data:d});persistFam();closeSheet();render(true);toast(nm+" added");}});break;
    case "fam-pick":var ff=document.getElementById("famFile");if(ff)ff.click();break;
    case "fam-paste":
-     openSheet({title:"Paste backup text",intro:"Paste the text you copied from a backup.",fields:[{key:"txt",label:"Backup text",type:"textarea"}],values:{txt:""},saveLabel:"Check backup",save:function(x){if(!x.txt.trim()){toast("Paste the backup text first");return false;}closeSheet();famImport(x.txt);}});break;
+     openSheet({strip:function(){return "Restoring into the whole family";},title:"Paste backup text",intro:"Paste the text you copied from a backup.",fields:[{key:"txt",label:"Backup text",type:"textarea"}],values:{txt:""},saveLabel:"Check backup",save:function(x){if(!x.txt.trim()){toast("Paste the backup text first");return false;}closeSheet();famImport(x.txt);}});break;
    case "export-file":exportFile();break;
    case "copy-backup":copyBackup();break;
    case "pick-import":var fi=document.getElementById("importFile");if(fi)fi.click();break;
    case "import-text":
-     openSheet({title:"Paste backup text",intro:"Paste the text you copied from Backup and restore.",fields:[{key:"txt",label:"Backup text",type:"textarea"}],values:{txt:""},saveLabel:"Check backup",save:function(x){if(!x.txt.trim()){toast("Paste the backup text first");return false;}closeSheet();handleImport(x.txt);}});break;
+     openSheet({strip:function(){return "Restoring into "+(D.name||"this person");},title:"Paste backup text",intro:"Paste the text you copied from Backup and restore.",fields:[{key:"txt",label:"Backup text",type:"textarea"}],values:{txt:""},saveLabel:"Check backup",save:function(x){if(!x.txt.trim()){toast("Paste the backup text first");return false;}closeSheet();handleImport(x.txt);}});break;
    case "hcond":S.hcond=el.getAttribute("data-v");render();break;
    case "hfiles":S.hfiles=el.getAttribute("data-v");render();break;
    case "hist-save":histSave();break;
@@ -1315,8 +1490,9 @@ function doAct(el){
      openSheet({title:"My details",intro:"Private. Saved in your data and backup file. Shown on Home only when you tap Show.",fields:[{key:"address",label:"Address",type:"textarea",ph:"House, street, town, county"},{key:"phone",label:"Phone number",type:"tel",ph:""},{key:"eircode",label:"Eircode",type:"text",ph:"Eircode"}],values:{address:dm.address||"",phone:dm.phone||"",eircode:dm.eircode||""},
        save:function(x){D.details={address:x.address.trim(),phone:x.phone.trim(),eircode:x.eircode.trim()};save();closeSheet();toast("Details saved");if(DET.show)armDetails();render();}});break;
    case "edit-name":
-     openSheet({title:"Your name",intro:"Shown in the Home greeting. Saved in your data and backup file.",fields:[{key:"name",label:"Name",type:"text",ph:"Your name"}],values:{name:D.name||""},
-       save:function(x){D.name=x.name.trim();save();closeSheet();toast(D.name?"Name saved":"Name removed");render();}});break;
+     var ep=famPerson(ACTIVE)||{};
+     openSheet({colorPreview:true,title:"Name, colour and emoji",intro:"The name shows in the Home greeting. The colour and emoji mark this person on the family screen and the top bar.",fields:[{key:"name",label:"Name",type:"text",ph:"Your name"}].concat(emoFields()).concat([{key:"color",label:"Colour",type:"chips",options:PAL}]),values:{name:D.name||"",emoji:ep.emoji||"",pick:"",color:ep.color||"teal"},onChange:emoChange,footer:function(){return '<button type="button" class="btn danger block" style="margin-top:26px" data-act="remove-ask">Remove this person</button>';},
+       save:function(x){D.name=x.name.trim();if(ep.id){ep.color=x.color||ep.color;ep.emoji=emoClip(x.emoji);}save();closeSheet();toast("Saved");render();}});break;
    case "dictate":dictate(el.getAttribute("data-key"));break;
    case "cfilter":S.cfilter=el.getAttribute("data-v");render();break;
    case "edit-folder":editFolder();break;
@@ -1448,6 +1624,10 @@ document.addEventListener("change",function(ev){
     r.readAsText(t.files[0]);
     try{t.value="";}catch(e){}
     return;
+  }
+  if(S.sheet&&t.tagName==="SELECT"&&t.value==="__new"&&t.id&&t.id.indexOf("f_")===0){
+    var nk=t.id.slice(2),nv=collect();nv[nk]=(S.sheet.values&&S.sheet.values[nk])||"";
+    if(nk==="doctorId"||nk==="placeId"){addInline(nk==="doctorId"?"doctor":"place",nk,nv);return;}
   }
   if(S.sheet&&t.id&&/^f_.+_pick$/.test(t.id)&&t.tagName==="SELECT"){
     var bk=t.id.slice(2,-5),bv=collect();bv[bk]=t.value||bv[bk];S.sheet.values=S.sheet.onChange?S.sheet.onChange(bk,bv):bv;renderSheet();return;
