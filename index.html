@@ -107,6 +107,9 @@ label.f small{display:block;font-weight:400;color:var(--muted);font-size:13px}
 .actions3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
 .act{min-height:60px;border-radius:14px;border:1px solid var(--line);background:#F4F7F6;color:var(--accent);font-weight:700;font-size:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-decoration:none;text-align:center;padding:4px}
 .cond-last{font-size:14px;color:var(--muted);margin-top:4px}
+.pbadge{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:11px;color:#fff;font-size:12px;font-weight:700;margin-right:6px;vertical-align:middle}
+.clashrow{border-left:5px solid #C77A00}
+.calmrow{border-left:5px solid transparent}
 .clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .storyline{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid #DDE5E3;padding:9px 0;min-height:44px;font:inherit;color:inherit;cursor:pointer}
 .storyline:last-child{border-bottom:0}
@@ -974,16 +977,81 @@ function emoChange(k,v){
   return v;
 }
 function avatarInner(p){return p.emoji?esc(p.emoji):esc(initials(personName(p)).toUpperCase()||"?");}
+/* ---------- FAMILY APPOINTMENTS AND CLASHES ---------- */
+var CLASH_MIN=60;
+function badgeHtml(p){return '<span class="pbadge" style="background:'+palHex(p.color)+(p.emoji&&emoSplit(p.emoji).length>1?';font-size:10px':'')+'">'+avatarInner(p)+'</span>';}
+function apptList(){
+  var n=Date.now(),a=[];
+  FAM.people.forEach(function(p){(p.data.events||[]).forEach(function(e){if(e.kind==="appointment"&&e.ts>=n)a.push({e:e,p:p});});});
+  return a.sort(function(x,y){return x.e.ts-y.e.ts;});
+}
+function sameDay(a,b){return new Date(a).toDateString()===new Date(b).toDateString();}
+/* Same place: fine. Different or unknown place and starts within an hour: clash. A missing time on the same day: just noted. */
+function clashKind(a,b){
+  if(a.placeId&&b.placeId&&a.placeId===b.placeId)return "";
+  if(tm(a.ts)&&tm(b.ts))return Math.abs(a.ts-b.ts)<CLASH_MIN*60000?"clash":"";
+  return sameDay(a.ts,b.ts)?"sameday":"";
+}
+function clashPairs(list){
+  var out=[];
+  for(var i=0;i<list.length;i++)for(var j=i+1;j<list.length;j++){
+    if(list[j].e.ts-list[i].e.ts>86400000)break;
+    var k=clashKind(list[i].e,list[j].e);if(k)out.push({k:k,a:list[i],b:list[j]});
+  }
+  return out;
+}
+function famPlaceName(id){var q=by(FAM.places,id);return q?q.name:"";}
+function famDocName(id){var q=by(FAM.doctors,id);return q?q.name:"";}
+function apptWho(o){return badgeHtml(o.p)+'<b>'+esc(personName(o.p))+'</b> \u00B7 '+esc(dStamp(o.e.ts))+' \u00B7 '+esc(o.e.title||"Appointment")+(famPlaceName(o.e.placeId)?' ('+esc(famPlaceName(o.e.placeId))+')':' (no place recorded)');}
+function pairHtml(c){
+  return '<div style="margin-top:10px;font-size:15px">'+apptWho(c.a)+'<br>'+apptWho(c.b)+'<br><span style="font-size:13px">'+(c.k==="clash"?(c.a.e.placeId&&c.b.e.placeId?'Different places, within an hour of each other.':'Within an hour of each other, and a place is not recorded.'):'Same day, and a time is not recorded.')+'</span></div>';
+}
+function vFamAppts(){
+  var list=apptList(),pairs=clashPairs(list),flag={};
+  pairs.forEach(function(c){[c.a,c.b].forEach(function(o){if(flag[o.e.id+o.p.id]!=="clash")flag[o.e.id+o.p.id]=c.k;});});
+  var lim=Date.now()+60*86400000,shown=S.famAll?list:list.filter(function(o){return o.e.ts<=lim;}),later=list.length-shown.length;
+  var clashes=pairs.filter(function(c){return c.k==="clash";}),soft=pairs.filter(function(c){return c.k==="sameday";});
+  var out='<div class="top"><button class="iconbtn" data-act="fam-back" aria-label="Back">'+ic("back",24)+'</button><div class="t">Family appointments</div><span style="width:48px"></span></div>';
+  if(clashes.length)out+='<div class="pad"><div class="card pad16" style="background:var(--warn-soft);color:var(--warn-ink)"><b>'+clashes.length+(clashes.length===1?' clash':' clashes')+' to sort out</b>'+clashes.map(pairHtml).join("")+'</div></div>';
+  if(soft.length)out+='<div class="pad" style="margin-top:10px"><div class="card pad16"><b>Same day, time not recorded</b>'+soft.map(pairHtml).join("")+'</div></div>';
+  if(!clashes.length&&!soft.length)out+='<p class="sub" style="margin:4px 20px 0">No clashes. Appointments at the same place at the same time are not flagged.</p>';
+  out+='<div class="sec"><span>Coming up for everyone</span></div>';
+  if(!shown.length)out+='<div class="card pad16"><p class="sub" style="margin:0">'+(list.length?'Nothing in the next 60 days.':'No upcoming appointments yet.')+'</p></div>';
+  else out+=listCard(shown.map(function(o){
+    var e=o.e,d=new Date(e.ts),k=flag[e.id+o.p.id],dn=famDocName(e.doctorId),pn=famPlaceName(e.placeId);
+    return '<button class="row'+(k==="clash"?' clashrow':' calmrow')+'" data-act="fam-open-event" data-pid="'+esc(o.p.id)+'" data-id="'+esc(e.id)+'" style="align-items:flex-start">'+
+      '<span class="date"><b>'+d.getDate()+'</b><span>'+MON[d.getMonth()]+'</span><span class="yr">'+d.getFullYear()+'</span></span>'+
+      '<span class="grow"><span class="kind">'+badgeHtml(o.p)+esc(personName(o.p))+(tm(e.ts)?' \u00B7 '+tm(e.ts):'')+'</span>'+(k?' <span class="chip warn" style="margin-left:6px;padding:2px 8px">'+(k==="clash"?'Clash':'Same day')+'</span>':'')+
+      '<span class="name" style="display:block">'+esc(e.title||"Appointment")+'</span><span class="meta">'+esc([dn,pn].filter(Boolean).join(" \u00B7 ")||"No doctor or place recorded")+'</span></span></button>';
+  }).join(""));
+  if(later>0)out+='<div class="pad" style="margin-top:12px"><button class="btn block" data-act="fam-all">Show '+later+' later appointment'+(later===1?'':'s')+'</button></div>';
+  out+='<p class="sub" style="margin:14px 20px 0">Clash means two appointments start within an hour of each other at different places, or where a place is not recorded. Tap one to open it in that person\u2019s record.</p>';
+  return out+'<div style="height:40px"></div>';
+}
+function clashesFor(x,own){
+  if(x.kind!=="appointment"||x.ts<Date.now())return [];
+  var out=[];
+  apptList().forEach(function(o){if(own&&o.e===own)return;var k=clashKind(x,o.e);if(k)out.push({k:k,o:o});});
+  return out;
+}
+function warnClash(x,list,proceed){
+  var cfg=S.sheet;cfg.values=x;
+  var hard=list.filter(function(c){return c.k==="clash";}).length;
+  openSheet({parent:cfg,danger:hard>0,title:hard?"This may clash":"Same day as another",intro:hard?"This overlaps with the appointment"+(list.length===1?"":"s")+" below. Appointments at the same place are not flagged.":"There is another appointment on the same day, and a time is not recorded for one of them.",fields:[],values:{},
+    footer:function(){return '<div style="margin-top:6px">'+list.map(function(c){return '<div style="margin-top:10px;font-size:15px">'+apptWho(c.o)+'</div>';}).join("")+'</div>';},
+    saveLabel:"Save anyway",
+    save:function(){S.sheet=cfg;proceed();}});
+}
 /* ---------- WHO'S THIS FOR (opens first) ---------- */
 function resetViewState(){
   S.tab="home";S.stack=[];S.sheet=null;S.menu=false;S.confirm=null;S.seg={people:"doctors",record:"summary"};
-  S.dfilter="All";S.tfilter="all";S.bfilter="action";S.cfilter="open";S.hcond="all";S.hfiles="all";
+  S.famView=null;S.famAll=false;S.dfilter="All";S.tfilter="all";S.bfilter="action";S.cfilter="open";S.hcond="all";S.hfiles="all";
   DET.open=false;DET.show=false;if(DET.timer){clearTimeout(DET.timer);DET.timer=null;}
 }
 function personName(p){return (p.data&&p.data.name)||p.name||"Unnamed";}
 function nextApptTs(d){var n=Date.now(),b=0;(d.events||[]).forEach(function(e){if(e.kind==="appointment"&&e.ts>=n&&(!b||e.ts<b))b=e.ts;});return b;}
 function vFamily(){
-  var out='<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.10</span></span></header>';
+  var out='<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.11</span></span></header>';
   out+='<div class="pad" style="padding-top:6px"><h1 class="big">Who is this for?</h1><p class="sub" style="margin-top:4px">Tap a person to open their record.</p></div>';
   if(!FAM.people.length){
     out+='<div class="card pad16" style="margin-top:12px"><b>No one added yet</b><p class="sub" style="margin-top:4px">Add a person, or import a backup file to bring in an existing record.</p></div>';
@@ -993,6 +1061,8 @@ function vFamily(){
       return '<button class="row" data-act="open-person" data-id="'+esc(p.id)+'"><span class="avatar" style="background:'+palHex(p.color)+';color:#fff'+(p.emoji?(emoSplit(p.emoji).length>1?';font-size:16px;white-space:nowrap;letter-spacing:-1px':';font-size:22px'):'')+'">'+avatarInner(p)+'</span><span class="grow"><span class="name" style="display:block">'+esc(nm)+'</span><span class="meta">'+esc(p.role||"Adult")+(nx?' \u00B7 Next: '+esc(dStamp(nx)):'')+'</span></span></button>';
     }).join(""))+'</div>';
   }
+  var al=apptList(),nc=clashPairs(al).filter(function(c){return c.k==="clash";}).length;
+  if(FAM.people.length)out+='<div class="pad" style="margin-top:16px"><button class="btn block" data-act="fam-appts" style="justify-content:space-between"><span>Family appointments</span><span class="chip '+(nc?'warn':'plain')+'">'+(nc?nc+(nc===1?' clash':' clashes'):al.length+' coming up')+'</span></button></div>';
   out+='<div class="pad" style="margin-top:16px"><button class="btn primary block" data-act="add-person">Add a person</button></div>';
   out+='<div class="sec"><span>Backup and restore</span></div><div class="card pad16"><div class="kv"><span>Last family backup</span><b>'+(FAM.lastBackup?dFull(FAM.lastBackup)+', '+tm(FAM.lastBackup):'Never')+'</b></div>'+
     '<p class="sub" style="margin:8px 0 0">Everyone is saved in this browser only. One file holds the whole family.</p></div>'+
@@ -1033,7 +1103,7 @@ function famImport(txt){
 }
 function appbar(){
   var n=needBills().length+openChases().length;
-  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.10</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
+  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.11</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
 }
 function renderMenu(){
   var el=document.getElementById("menu");
@@ -1231,7 +1301,7 @@ function applyTheme(){
 }
 function render(scroll){
   applyTheme();
-  if(!ACTIVE){$app.innerHTML=vFamily();renderMenu();if(scroll)window.scrollTo(0,0);renderSheet();return;}
+  if(!ACTIVE){$app.innerHTML=S.famView==="appts"?vFamAppts():vFamily();renderMenu();if(scroll)window.scrollTo(0,0);renderSheet();return;}
   var topv=S.stack[S.stack.length-1], html;
   if((topv||S.tab!=="home")&&(DET.show||DET.open)){DET.show=false;DET.open=false;if(DET.timer){clearTimeout(DET.timer);DET.timer=null;}}
   if(topv)html=VIEWS[topv.v](topv.id);
@@ -1424,7 +1494,9 @@ function newEntry(pre){
   var pch=chase(v.chaseId);if(pch){if(!v.doctorId)v.doctorId=pch.doctorId||"";if(!v.condId)v.condId=pch.condId||"";}
   if(v.doctorId&&doc(v.doctorId))v.placeId=doc(v.doctorId).placeId||"";
   openSheet({title:"Log something",intro:"Date and time are filled in for you.",fields:entryFields(true),values:v,onChange:entryChange,saveLabel:"Save entry",
-    save:function(x){
+    save:function(x){var cl=clashesFor(x,null);if(cl.length){warnClash(x,cl,function(){newEntrySave(x);});return false;}newEntrySave(x);}});
+}
+function newEntrySave(x){
       if(x.kind!=="appointment")x.virtual=false;
       if(x.kind!=="call")x.chaseId="";
       if(!x.title.trim()){var d=doc(x.doctorId),xc=chase(x.chaseId);x.title=xc?"Call about "+xc.title:KINDS[x.kind]+(d?" with "+d.name:"");}
@@ -1432,13 +1504,13 @@ function newEntry(pre){
       if(x.kind!=="appointment"&&x.ts>Date.now()){}
       toast("Saved "+KINDS[x.kind].toLowerCase()+" at "+tm(x.ts)+", "+dFull(x.ts));
       S.stack=[];S.tab=(x.kind==="appointment")?"home":"record";if(S.tab==="record")S.seg.record="timeline";render(true);
-    }});
 }
 function editEntry(id){
   var e=evt(id);
   openSheet({title:"Edit entry",fields:entryFields(false),values:JSON.parse(JSON.stringify(e)),onChange:entryChange,
-    save:function(x){if(x.kind!=="appointment")x.virtual=false;if(x.kind!=="call")x.chaseId="";Object.keys(x).forEach(function(k){e[k]=x[k];});if(!e.title.trim())e.title=KINDS[e.kind];save();closeSheet();toast("Entry updated");render();}});
+    save:function(x){var cl=(x.ts!==e.ts||x.placeId!==e.placeId||e.kind!=="appointment")?clashesFor(x,e):[];if(cl.length){warnClash(x,cl,function(){editEntrySave(e,x);});return false;}editEntrySave(e,x);}});
 }
+function editEntrySave(e,x){if(x.kind!=="appointment")x.virtual=false;if(x.kind!=="call")x.chaseId="";Object.keys(x).forEach(function(k){e[k]=x[k];});if(!e.title.trim())e.title=KINDS[e.kind];save();closeSheet();toast("Entry updated");render();}
 
 /* ---------- actions ---------- */
 function go(v,id){S.stack.push({v:v,id:id});S.confirm=null;render(true);}
@@ -1483,6 +1555,12 @@ function doAct(el){
          var ids=kList.filter(function(q){return x["k_"+q.id]||klock[q.id];}).map(function(q){return q.id;});
          if(isD)kp.docIds=ids;else kp.placeIds=ids;
          hydrate(kp);persistFam();closeSheet();toast(isD?"Doctors updated":"Places updated");render();}});break;
+   case "fam-appts":S.famView="appts";S.famAll=false;render(true);break;
+   case "fam-back":S.famView=null;S.famAll=false;render(true);break;
+   case "fam-all":S.famAll=true;render();break;
+   case "fam-open-event":
+     var fo=famPerson(el.getAttribute("data-pid"));if(!fo)break;
+     hydrate(fo);ACTIVE=fo.id;D=fo.data;seedExtras(D);resetViewState();S.stack=[{v:"event",id:id}];render(true);break;
    case "switch-person":
      if(ACTIVE){save();var sp=famPerson(ACTIVE);if(sp){delete sp.data.places;delete sp.data.doctors;}}
      ACTIVE=null;D=seed();resetViewState();render(true);break;
