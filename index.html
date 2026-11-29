@@ -111,6 +111,9 @@ label.f small{display:block;font-weight:400;color:var(--muted);font-size:13px}
 .clashrow{border-left:5px solid #C77A00}
 .calmrow{border-left:5px solid transparent}
 .clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rtbar{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.rtbar .fchip{min-height:40px;padding:0 12px}
+.rtp{margin:4px 0;white-space:pre-wrap}.rth{font-size:16px;margin:12px 0 2px}.rth:first-child{margin-top:2px}.rtl{margin:4px 0 4px 20px;padding:0}.rtl li{margin:2px 0}
+.chevd{display:inline-flex;transition:transform .15s;transform:rotate(90deg);color:var(--accent)}.chevd.up{transform:rotate(-90deg)}
 .storyline{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid #DDE5E3;padding:9px 0;min-height:44px;font:inherit;color:inherit;cursor:pointer}
 .storyline:last-child{border-bottom:0}
 .empty{padding:18px;color:var(--muted)}
@@ -229,6 +232,7 @@ function seedExtras(D){
   if(D.name===undefined)D.name="";
   if(!D.google)D.google={clientId:"",apiKey:""};
   if(D.allergies===undefined)D.allergies="";
+  if(D.medSummary===undefined){D.medSummary="";D.medSummaryTs=0;}
   if(!D.details)D.details={address:"",phone:"",eircode:""};
   if(!D.patientNumbers)D.patientNumbers={};
   (D.places||[]).forEach(function(p){if(p.patientNumber===undefined)p.patientNumber="";});
@@ -581,8 +585,91 @@ function vMed(id){
 }
 
 /* ---------- RECORD ---------- */
+
+/* ---------- MY MEDICAL SUMMARY (light formatting) ---------- */
+/* Stored as simple text: **bold**, "## heading", "- bullet", "1. number", [name](https://...) and [name](entry:ID) */
+function rtName(n){return String(n||"").replace(/[\[\]\r\n]+/g," ").trim();}
+function rtUrl(u){u=String(u||"").trim();if(!u)return "";if(!/^https?:\/\//i.test(u))u="https://"+u;return u.replace(/\s/g,"%20").replace(/\(/g,"%28").replace(/\)/g,"%29");}
+function entryLabel(e){return dFull(e.ts)+" · "+rtName(e.title||KINDS[e.kind]);}
+function mdInline(src,mode){
+  var toks=[],t=esc(src).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,function(m,n,u){
+    n=n.replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>");var h;
+    if(u.indexOf("entry:")===0){
+      var e=evt(u.slice(6));
+      if(mode==="app")h=e?'<button type="button" class="link" data-act="open" data-v="event" data-id="'+e.id+'">'+n+'</button>':n+' <span class="sub">(entry removed)</span>';
+      else h=n;
+    }else if(/^https?:\/\//i.test(u)){
+      h='<a'+(mode==="app"?' class="link"':'')+' href="'+u+'" target="_blank" rel="noopener">'+n+'</a>';
+    }else h=n;
+    toks.push(h);return "\u0001"+(toks.length-1)+"\u0001";
+  });
+  t=t.replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>");
+  return t.replace(/\u0001(\d+)\u0001/g,function(m,i){return toks[+i];});
+}
+function mdHtml(text,mode){
+  var out="",list="";
+  function close(){if(list){out+="</"+list+">";list="";}}
+  function open(k){if(list!==k){close();out+="<"+k+' class="rtl">';list=k;}}
+  String(text||"").replace(/\r/g,"").split("\n").forEach(function(L){
+    var m;
+    if((m=/^##\s+(.*)$/.exec(L))){close();out+='<h3 class="rth">'+mdInline(m[1],mode)+'</h3>';}
+    else if((m=/^-\s+(.*)$/.exec(L))){open("ul");out+="<li>"+mdInline(m[1],mode)+"</li>";}
+    else if((m=/^\d+[.)]\s+(.*)$/.exec(L))){open("ol");out+="<li>"+mdInline(m[1],mode)+"</li>";}
+    else if(!L.trim())close();
+    else{close();out+='<p class="rtp">'+mdInline(L,mode)+'</p>';}
+  });
+  close();return out;
+}
+function mdText(text){
+  return String(text||"").replace(/\r/g,"").replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,function(m,n,u){return /^https?:\/\//i.test(u)?n+" ("+u+")":n;}).replace(/\*\*([^*\n]+)\*\*/g,"$1").replace(/^##\s+/gm,"").trim();
+}
+function msumHtml(){
+  var open=!!S.msumOpen,t=(D.medSummary||"").trim();
+  var h='<div class="card" style="margin-top:14px;overflow:hidden"><div style="display:flex;align-items:center"><button type="button" class="row" style="border-bottom:0;flex:1" data-act="msum-toggle" aria-expanded="'+open+'"><span class="grow"><span class="name" style="display:block">My medical summary</span></span><span class="chevd'+(open?' up':'')+'">'+ic("chev",22)+'</span></button>'+(open?'<button type="button" class="iconbtn" data-act="edit-msum" aria-label="Edit my medical summary">'+ic("pencil",22)+'</button>':'')+'</div>';
+  if(open)h+='<div style="padding:0 16px 16px">'+(t?mdHtml(t,"app")+(D.medSummaryTs?'<p class="meta" style="margin:10px 0 0">Updated '+dFull(D.medSummaryTs)+'</p>':''):'<p class="sub" style="margin:0">Not written yet. Tap the pencil to write it or dictate it.</p>')+'</div>';
+  return h+'</div>';
+}
+function rtBar(key){
+  return '<div class="rtbar" role="toolbar" aria-label="Formatting">'+[["bold","<b>B</b> Bold"],["head","Heading"],["bullet","Bullets"],["num","Numbers"],["link","Link"],["entry","Entry"]].map(function(b){return '<button type="button" class="fchip" data-act="rt" data-key="'+key+'" data-cmd="'+b[0]+'">'+b[1]+'</button>';}).join("")+'</div>';
+}
+function richPrev(){var ta=document.getElementById("f_msum"),pv=document.getElementById("rtprev");if(ta&&pv)pv.innerHTML=mdHtml(ta.value,"app")||'<span class="sub">Nothing yet.</span>';}
+function rtSet(ta,val,s,e){ta.value=val;try{ta.focus({preventScroll:true});ta.setSelectionRange(s,e);}catch(x){}richPrev();}
+function rtCmd(key,cmd){
+  var ta=document.getElementById("f_"+key);if(!ta)return;
+  var s=ta.selectionStart,e=ta.selectionEnd,v=ta.value,sel=v.slice(s,e);
+  if(cmd==="bold"){
+    if(/^\*\*[^*]+\*\*$/.test(sel)){rtSet(ta,v.slice(0,s)+sel.slice(2,-2)+v.slice(e),s,e-4);return;}
+    var t=sel||"important";rtSet(ta,v.slice(0,s)+"**"+t+"**"+v.slice(e),s+2,s+2+t.length);return;
+  }
+  if(cmd==="head"||cmd==="bullet"||cmd==="num"){
+    var ls=v.lastIndexOf("\n",s-1)+1,eEnd=(e>s&&v.charAt(e-1)==="\n")?e-1:e,le=v.indexOf("\n",eEnd);if(le<0)le=v.length;
+    var lines=v.slice(ls,le).split("\n"),pre=cmd==="head"?/^## /:cmd==="bullet"?/^- /:/^\d+[.)] /;
+    var all=lines.every(function(L){return pre.test(L);});
+    var n=0,res=lines.map(function(L){
+      var b=L.replace(/^(## |- |\d+[.)] )/,"");
+      if(all)return b;
+      n++;return (cmd==="head"?"## ":cmd==="bullet"?"- ":n+". ")+b;
+    }).join("\n");
+    rtSet(ta,v.slice(0,ls)+res+v.slice(le),ls,ls+res.length);return;
+  }
+  if(cmd==="link"||cmd==="entry"){
+    stopDictate();
+    var cfg=S.sheet;cfg.values=collect();cfg.values.__s=s;cfg.values.__e=e;
+    var put=function(md){var cur=cfg.values.msum||"";var a=Math.min(cfg.values.__s,cur.length),b=Math.min(cfg.values.__e,cur.length);if(a>0&&!/\s/.test(cur.charAt(a-1)))md=" "+md;cfg.values.msum=cur.slice(0,a)+md+cur.slice(b);a+=0;closeSheet();setTimeout(function(){var el=document.getElementById("f_msum");if(el){try{el.focus({preventScroll:true});el.setSelectionRange(a+md.length,a+md.length);}catch(x){}richPrev();}},20);};
+    if(cmd==="link"){
+      openSheet({parent:cfg,title:"Add a link",intro:"Give it a short name. Only the name shows in your summary.",fields:[{key:"name",label:"Name to show",type:"text",ph:"e.g. Kidney scan result, Oct 2026"},{key:"url",label:"Address (paste it here)",type:"url",ph:"https://"}],values:{name:rtName(sel),url:""},saveLabel:"Add link",
+        save:function(x){var u=rtUrl(x.url),n=rtName(x.name);if(!u||u==="https://"){toast("Paste the address first");return false;}if(!n)n=u.replace(/^https?:\/\//i,"").slice(0,40);put("["+n+"]("+u+")");}});
+    }else{
+      var evs=D.events.filter(function(q){return q.kind!=="collected";}).sort(function(a,b){return b.ts-a.ts;}),lastAuto="";
+      if(!evs.length){toast("No entries to link to yet");return;}
+      openSheet({parent:cfg,title:"Link to an entry",intro:"Pick one of your appointments, visits or results. You can change the name.",fields:[{key:"eid",label:"Entry",type:"select",options:opts(evs.map(function(q){return {v:q.id,l:entryLabel(q)};}),"Choose an entry")},{key:"name",label:"Name to show",type:"text",ph:"Fills in when you choose"}],values:{eid:"",name:rtName(sel)},saveLabel:"Add link",
+        onChange:function(k,v){if(k==="eid"){var q=evt(v.eid);if(q&&(!v.name||v.name===lastAuto)){lastAuto=entryLabel(q);v.name=lastAuto;}}return v;},
+        save:function(x){var q=evt(x.eid);if(!q){toast("Choose an entry first");return false;}put("["+(rtName(x.name)||entryLabel(q))+"](entry:"+q.id+")");}});
+    }
+  }
+}
 function summaryText(){
-  var t="HEALTH SUMMARY\nPrepared "+dFull(Date.now())+"\n\nALLERGIES\n"+(D.allergies||"None recorded")+"\n\nMAIN HEALTH ISSUES\n";
+  var t="HEALTH SUMMARY\nPrepared "+dFull(Date.now())+"\n\n"+((D.medSummary||"").trim()?"MY MEDICAL SUMMARY\n"+mdText(D.medSummary)+"\n\n":"")+"ALLERGIES\n"+(D.allergies||"None recorded")+"\n\nMAIN HEALTH ISSUES\n";
   condsSorted().forEach(function(c){var le=lastEvt(c.id);t+="- "+c.name+" ("+c.status+", since "+dMon(c.since)+")"+(le?"; last: "+KINDS[le.kind].toLowerCase()+" on "+dFull(le.ts):"")+"\n";if(c.storyStart)t+="    Started: "+clip(c.storyStart,200)+"\n";if(c.storyConclusion)t+="    Conclusion: "+clip(c.storyConclusion,200)+"\n";});
   t+="\nCURRENT MEDICATION\n";D.meds.filter(function(m){return m.active;}).forEach(function(m){var d=doc(m.doctorId);t+="- "+m.name+" "+m.dose+", "+m.schedule+(d?" ("+d.name+")":"")+"\n";});
   t+="\nMY DOCTORS\n";D.doctors.forEach(function(d){var p=pl(d.placeId);t+="- "+d.name+", "+d.type+(p?", "+p.name:"")+(d.phone?", "+d.phone:"")+"\n";});
@@ -598,7 +685,7 @@ function vRecord(){
   out+='<div class="seg"><button class="'+(seg==="summary"?"on":"")+'" data-act="seg" data-k="record" data-v="summary">Summary</button><button class="'+(seg==="timeline"?"on":"")+'" data-act="seg" data-k="record" data-v="timeline">Timeline</button><button class="'+(seg==="history"?"on":"")+'" data-act="seg" data-k="record" data-v="history">History</button></div>';
   if(seg==="history")return out+vHistory();
   if(seg==="summary"){
-    out+='<p class="proto" style="margin-top:12px">What to tell a doctor who asks "what is going on with you?". Updated '+dFull(Date.now())+'.</p>';
+    out+=msumHtml();
     out+='<div class="sec"><span>Main health issues</span><button class="textbtn" data-act="add-cond">Add</button></div>';
     out+=listCard(condsSorted().map(function(c){
       var le=lastEvt(c.id),n=D.events.filter(function(e){return e.condId===c.id&&e.kind!=="collected";}).length;
@@ -702,7 +789,7 @@ function sumHtml(){
   var m=D.details||{},meds=D.meds.filter(function(x){return x.active;}),cs=condsSorted();
   var h='<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My health summary</title><style>'+
    '@page{size:A4;margin:12mm}body{font:13px/1.4 Arial,Helvetica,sans-serif;color:#111;max-width:760px;margin:20px auto;padding:0 16px}h1{font-size:22px;margin:0 0 2px}h2{font-size:14px;margin:16px 0 4px;border-bottom:2px solid #111;padding-bottom:2px;text-transform:uppercase;letter-spacing:.04em}'+
-   '.sub{color:#555;margin:0}.det{display:flex;flex-wrap:wrap;gap:4px 24px;margin-top:8px}.det div{min-width:150px}.k{font-size:11px;color:#555;text-transform:uppercase;letter-spacing:.05em}'+
+   '.sub{color:#555;margin:0}.ms p{margin:3px 0;white-space:pre-wrap}.ms h3{font-size:13px;margin:8px 0 2px}.ms ul,.ms ol{margin:3px 0 3px 20px;padding:0}.ms a{color:#0645ad}.det{display:flex;flex-wrap:wrap;gap:4px 24px;margin-top:8px}.det div{min-width:150px}.k{font-size:11px;color:#555;text-transform:uppercase;letter-spacing:.05em}'+
    'table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:4px 6px;border-bottom:1px solid #ddd}td.r{white-space:nowrap;color:#444;text-align:right}.btn{padding:10px 16px;font-size:15px;margin:0 0 12px}'+
    'td.st{font-size:11.5px;color:#333;padding:0 6px 6px;border-bottom:1px solid #ddd}tr:has(+tr td.st) td{border-bottom:0}tr{page-break-inside:avoid}@media print{.btn{display:none}body{margin:0;max-width:none;padding:0}}</style></head><body>';
   h+='<button class="btn" onclick="window.print()">Print or save as PDF</button><h1>My health summary</h1><p class="sub">Prepared '+esc(dFull(Date.now()))+'</p>';
@@ -710,7 +797,9 @@ function sumHtml(){
   if(m.address)h+='<div><span class="k">Address</span><br><b style="white-space:pre-line">'+esc(m.address)+'</b></div>';
   if(m.eircode)h+='<div><span class="k">Eircode</span><br><b>'+esc(m.eircode)+'</b></div>';
   if(m.phone)h+='<div><span class="k">Phone</span><br><b>'+esc(m.phone)+'</b></div>';
-  h+='</div><h2>Health conditions</h2>';
+  h+='</div>';
+  if((D.medSummary||"").trim())h+='<h2>My medical summary</h2><div class="ms">'+mdHtml(D.medSummary,"print")+'</div>';
+  h+='<h2>Health conditions</h2>';
   if(cs.length){h+='<table>';cs.forEach(function(c){h+='<tr><td><b>'+esc(c.name)+'</b></td><td>'+esc(c.status)+'</td><td class="r">Since '+esc(dMon(c.since))+'</td></tr>';if(c.storyStart||c.storyConclusion)h+='<tr><td colspan="3" class="st">'+(c.storyStart?'<b>Started:</b> '+esc(clip(c.storyStart,160))+(c.storyConclusion?'<br>':''):'')+(c.storyConclusion?'<b>Conclusion:</b> '+esc(clip(c.storyConclusion,160)):'')+'</td></tr>';});h+='</table>';}
   else h+='<p>None recorded.</p>';
   h+='<h2>Current medication</h2>';
@@ -1045,13 +1134,13 @@ function warnClash(x,list,proceed){
 /* ---------- WHO'S THIS FOR (opens first) ---------- */
 function resetViewState(){
   S.tab="home";S.stack=[];S.sheet=null;S.menu=false;S.confirm=null;S.seg={people:"doctors",record:"summary"};
-  S.famView=null;S.famAll=false;S.dfilter="All";S.tfilter="all";S.bfilter="action";S.cfilter="open";S.hcond="all";S.hfiles="all";
+  S.famView=null;S.famAll=false;S.msumOpen=false;S.dfilter="All";S.tfilter="all";S.bfilter="action";S.cfilter="open";S.hcond="all";S.hfiles="all";
   DET.open=false;DET.show=false;if(DET.timer){clearTimeout(DET.timer);DET.timer=null;}
 }
 function personName(p){return (p.data&&p.data.name)||p.name||"Unnamed";}
 function nextApptTs(d){var n=Date.now(),b=0;(d.events||[]).forEach(function(e){if(e.kind==="appointment"&&e.ts>=n&&(!b||e.ts<b))b=e.ts;});return b;}
 function vFamily(){
-  var out='<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.11</span></span></header>';
+  var out='<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.12</span></span></header>';
   out+='<div class="pad" style="padding-top:6px"><h1 class="big">Who is this for?</h1><p class="sub" style="margin-top:4px">Tap a person to open their record.</p></div>';
   if(!FAM.people.length){
     out+='<div class="card pad16" style="margin-top:12px"><b>No one added yet</b><p class="sub" style="margin-top:4px">Add a person, or import a backup file to bring in an existing record.</p></div>';
@@ -1103,7 +1192,7 @@ function famImport(txt){
 }
 function appbar(){
   var n=needBills().length+openChases().length;
-  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.11</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
+  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.12</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
 }
 function renderMenu(){
   var el=document.getElementById("menu");
@@ -1357,7 +1446,7 @@ function dictate(key){
     var interim="";
     for(var i=ev.resultIndex;i<ev.results.length;i++){var t=ev.results[i][0].transcript;if(ev.results[i].isFinal)fin+=t;else interim+=t;}
     var el=document.getElementById("f_"+key);if(!el)return;
-    el.value=base+(base&&!/\s$/.test(base)?" ":"")+fin+interim;
+    el.value=base+(base&&!/\s$/.test(base)?" ":"")+fin+interim;richPrev();
   };
   r.onerror=function(ev){var c=ev&&ev.error;if(c==="not-allowed"||c==="service-not-allowed")toast("Microphone is blocked. Allow it in your browser, or use your keyboard microphone.");else if(c==="no-speech")toast("Did not hear anything.");else if(c!=="aborted")toast("Dictation stopped.");};
   r.onend=function(){if(REC===r){REC=null;micLabel(false);}};
@@ -1372,11 +1461,13 @@ function fieldHtml(f,v){
   }
   if(f.type==="check")return '<label class="f" style="display:flex;align-items:center;gap:12px;min-height:48px"><input id="'+id+'" type="checkbox" style="width:26px;height:26px;min-height:0;flex:none"'+(val?' checked':'')+'><span>'+esc(f.label)+(f.hint?'<small>'+esc(f.hint)+'</small>':'')+'</span></label>';
   if(f.type==="doclink")return docLinkHtml(f,v);
+  if(f.type==="rich")h=h.replace('<div class="fieldbox">',rtBar(f.key)+'<div class="fieldbox">');
   if(f.type==="select")h+='<select id="'+id+'">'+f.options.map(function(o){return '<option value="'+esc(o.v)+'"'+(String(val)===String(o.v)?" selected":"")+'>'+esc(o.l)+'</option>';}).join("")+'</select>';
-  else if(f.type==="textarea")h+='<textarea id="'+id+'"'+(f.big?' rows="9" style="min-height:200px"':'')+' placeholder="'+esc(f.ph||"")+'">'+esc(val||"")+'</textarea>';
+  else if(f.type==="textarea"||f.type==="rich")h+='<textarea id="'+id+'"'+(f.big?' rows="9" style="min-height:200px"':'')+' placeholder="'+esc(f.ph||"")+'">'+esc(val||"")+'</textarea>';
   else h+='<input id="'+id+'" type="'+(f.type==="datetime"?"datetime-local":f.type==="date"?"date":f.type==="money"?"number":f.type||"text")+'"'+(f.type==="money"?' step="0.01" min="0" inputmode="decimal"':'')+' value="'+esc(f.type==="datetime"?toLocalInput(val):f.type==="date"?(val?toDateInput(val):""):(val==null?"":val))+'" placeholder="'+esc(f.ph||"")+'">';
   h+='</div>';
   if(f.mic)h+='<button type="button" class="btn block" id="mic_'+f.key+'" style="margin-top:8px" data-act="dictate" data-key="'+f.key+'">'+ic("mic",20)+' <span>Dictate</span></button>';
+  if(f.type==="rich")h+='<div class="lbl" style="margin-top:16px">How it will look</div><div class="card pad16" id="rtprev" style="margin:6px 0 0">'+(mdHtml(val,"app")||'<span class="sub">Nothing yet.</span>')+'</div>';
   return h;
 }
 function collect(){
@@ -1522,10 +1613,10 @@ function markCollected(id){
 function doAct(el){
   var a=el.getAttribute("data-act"),id=el.getAttribute("data-id");
   switch(a){
-   case "tab":S.tab=el.getAttribute("data-v");S.stack=[];render(true);break;
+   case "tab":S.tab=el.getAttribute("data-v");S.stack=[];S.msumOpen=false;render(true);break;
    case "back":S.stack.pop();S.confirm=null;render(true);break;
    case "open":go(el.getAttribute("data-v"),id);break;
-   case "seg":S.seg[el.getAttribute("data-k")]=el.getAttribute("data-v");render();break;
+   case "seg":S.seg[el.getAttribute("data-k")]=el.getAttribute("data-v");S.msumOpen=false;render();break;
    case "goto-record":S.tfilter="all";S.tab="record";S.stack=[];S.seg.record=el.getAttribute("data-seg")||"summary";render(true);break;
    case "dfilter":S.dfilter=el.getAttribute("data-v");render();break;
    case "tfilter":S.tfilter=el.getAttribute("data-v");render();break;
@@ -1650,6 +1741,11 @@ function doAct(el){
      openSheet({title:mm?"Edit medicine":"Add a medicine",fields:mf,values:mv,
        save:function(x){if(!x.name.trim()){toast("Add a name first");return false;}x.active=(x.active==="true");if(mm){Object.keys(x).forEach(function(k){mm[k]=x[k];});}else{x.id=uid("m");D.meds.push(x);}save();closeSheet();toast("Saved");render();}});break;
    case "story-all":S.storyAll=S.storyAll||{};S.storyAll[id]=!S.storyAll[id];render();break;
+   case "msum-toggle":S.msumOpen=!S.msumOpen;render();break;
+   case "edit-msum":
+     openSheet({title:"My medical summary",intro:"Your overall health, in your own words. Use the buttons to make things stand out. Tap Dictate to talk it in.",fields:[{key:"msum",label:"Summary",type:"rich",big:true,mic:true,ph:"Where things stand at the moment"}],values:{msum:D.medSummary||""},
+       save:function(x){var nv=x.msum.replace(/\s+$/,"");if(nv!==(D.medSummary||"")){D.medSummary=nv;D.medSummaryTs=nv?Date.now():0;}save();closeSheet();S.msumOpen=true;toast("Summary saved");render();}});break;
+   case "rt":rtCmd(el.getAttribute("data-key"),el.getAttribute("data-cmd"));break;
    case "edit-story":
      var sc=cond(id);if(!sc)break;
      openSheet({title:"Story: "+sc.name,intro:"A sentence or two each, in your own words. Tap Dictate to talk it in.",fields:[{key:"start",label:"How it started",type:"textarea",big:true,mic:true,ph:"When and how you first noticed it"},{key:"conclusion",label:"Conclusion so far",type:"textarea",big:true,mic:true,ph:"What the doctors have concluded, and where it stands"}],values:{start:sc.storyStart||"",conclusion:sc.storyConclusion||""},
@@ -1750,6 +1846,7 @@ document.addEventListener("change",function(ev){
     var key=t.id.slice(2),v=collect();S.sheet.values=S.sheet.onChange(key,v);renderSheet();
   }
 });
+document.addEventListener("input",function(ev){if(ev.target&&ev.target.id==="f_msum")richPrev();});
 document.addEventListener("keydown",function(ev){
   if(ev.key==="Escape"){if(S.sheet)closeSheet();else if(S.menu){S.menu=false;renderMenu();}}
   if(ev.key==="Enter"&&ev.target.id==="raiseInput"){ev.preventDefault();doAct(document.querySelector('[data-act="raise-add"]'));}
