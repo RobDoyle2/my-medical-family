@@ -159,6 +159,7 @@ var STATUS=["Ongoing","Monitoring","Resolved"];
 var INS={none:"Not claimed",submitted:"Submitted",paid:"Paid out",rejected:"Rejected"};
 
 var ICON={
+ lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
  save:'<path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>',
  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
  pencil:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
@@ -284,7 +285,7 @@ function loadFam0(){
 function famStore(){
   return {v:3,places:FAM.places,doctors:FAM.doctors,lastBackup:FAM.lastBackup||0,todo:FAM.todo||"",todoTs:FAM.todoTs||0,people:FAM.people.map(function(p){
     var d={};Object.keys(p.data).forEach(function(k){if(k!=="places"&&k!=="doctors")d[k]=p.data[k];});
-    return {id:p.id,name:p.name,role:p.role,color:p.color,emoji:p.emoji||"",placeIds:p.placeIds||[],docIds:p.docIds||[],data:d};
+    var o={id:p.id,name:p.name,role:p.role,color:p.color,emoji:p.emoji||"",placeIds:p.placeIds||[],docIds:p.docIds||[],data:d};if(p.pin)o.pin=p.pin;return o;
   })};
 }
 function persistFam(){try{localStorage.setItem(KEY3,JSON.stringify(famStore()));}catch(e){}}
@@ -1092,7 +1093,7 @@ function clashPairs(list){
 }
 function famPlaceName(id){var q=by(FAM.places,id);return q?q.name:"";}
 function famDocName(id){var q=by(FAM.doctors,id);return q?q.name:"";}
-function apptWho(o){return badgeHtml(o.p)+'<b>'+esc(personName(o.p))+'</b> \u00B7 '+esc(dStamp(o.e.ts))+' \u00B7 '+esc(o.e.title||"Appointment")+(famPlaceName(o.e.placeId)?' ('+esc(famPlaceName(o.e.placeId))+')':' (no place recorded)');}
+function apptWho(o){var hid=isHidden(o.p);return badgeHtml(o.p)+'<b>'+esc(personName(o.p))+'</b> \u00B7 '+esc(dStamp(o.e.ts))+' \u00B7 '+esc(hid?"Private appointment":(o.e.title||"Appointment"))+(hid?'':(famPlaceName(o.e.placeId)?' ('+esc(famPlaceName(o.e.placeId))+')':' (no place recorded)'));}
 function pairHtml(c){
   return '<div style="margin-top:10px;font-size:15px">'+apptWho(c.a)+'<br>'+apptWho(c.b)+'<br><span style="font-size:13px">'+(c.k==="clash"?(c.a.e.placeId&&c.b.e.placeId?'Different places, within an hour of each other.':'Within an hour of each other, and a place is not recorded.'):'Same day, and a time is not recorded.')+'</span></div>';
 }
@@ -1112,7 +1113,7 @@ function vFamAppts(){
     return '<button class="row'+(k==="clash"?' clashrow':' calmrow')+'" data-act="fam-open-event" data-pid="'+esc(o.p.id)+'" data-id="'+esc(e.id)+'" style="align-items:flex-start">'+
       '<span class="date"><b>'+d.getDate()+'</b><span>'+MON[d.getMonth()]+'</span><span class="yr">'+d.getFullYear()+'</span></span>'+
       '<span class="grow"><span class="kind">'+badgeHtml(o.p)+esc(personName(o.p))+(tm(e.ts)?' \u00B7 '+tm(e.ts):'')+'</span>'+(k?' <span class="chip warn" style="margin-left:6px;padding:2px 8px">'+(k==="clash"?'Clash':'Same day')+'</span>':'')+
-      '<span class="name" style="display:block">'+esc(e.title||"Appointment")+'</span><span class="meta">'+esc([dn,pn].filter(Boolean).join(" \u00B7 ")||"No doctor or place recorded")+'</span></span></button>';
+      '<span class="name" style="display:block">'+esc(isHidden(o.p)?"Private appointment":(e.title||"Appointment"))+'</span>'+(isHidden(o.p)?'':'<span class="meta">'+esc([dn,pn].filter(Boolean).join(" \u00B7 ")||"No doctor or place recorded")+'</span>')+'</span></button>';
   }).join(""));
   if(later>0)out+='<div class="pad" style="margin-top:12px"><button class="btn block" data-act="fam-all">Show '+later+' later appointment'+(later===1?'':'s')+'</button></div>';
   out+='<p class="sub" style="margin:14px 20px 0">Clash means two appointments start within an hour of each other at different places, or where a place is not recorded. Tap one to open it in that person\u2019s record.</p>';
@@ -1133,6 +1134,44 @@ function warnClash(x,list,proceed){
     save:function(){S.sheet=cfg;proceed();}});
 }
 /* ---------- WHO'S THIS FOR (opens first) ---------- */
+
+/* ---------- PIN LOCK (a screen lock for casual privacy, not encryption) ---------- */
+var UNLOCKED={},PINFAIL={},LASTACT=Date.now();
+function sha256(str){
+  var m=unescape(encodeURIComponent(str)),l=m.length,w=[],i,j,K=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2],H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  function rr(x,n){return (x>>>n)|(x<<(32-n));}
+  m+=String.fromCharCode(128);
+  while(m.length%64!==56)m+=String.fromCharCode(0);
+  for(i=0;i<m.length;i+=4)w.push((m.charCodeAt(i)<<24)|(m.charCodeAt(i+1)<<16)|(m.charCodeAt(i+2)<<8)|m.charCodeAt(i+3));
+  w.push(Math.floor(l*8/4294967296));w.push((l*8)>>>0);
+  for(j=0;j<w.length;j+=16){
+    var x=w.slice(j,j+16),a=H.slice();
+    for(i=16;i<64;i++){var s0=rr(x[i-15],7)^rr(x[i-15],18)^(x[i-15]>>>3),s1=rr(x[i-2],17)^rr(x[i-2],19)^(x[i-2]>>>10);x[i]=(x[i-16]+s0+x[i-7]+s1)|0;}
+    for(i=0;i<64;i++){
+      var S1=rr(a[4],6)^rr(a[4],11)^rr(a[4],25),ch=(a[4]&a[5])^(~a[4]&a[6]),t1=(a[7]+S1+ch+K[i]+x[i])|0,S0=rr(a[0],2)^rr(a[0],13)^rr(a[0],22),mj=(a[0]&a[1])^(a[0]&a[2])^(a[1]&a[2]),t2=(S0+mj)|0;
+      a=[(t1+t2)|0,a[0],a[1],a[2],(a[3]+t1)|0,a[4],a[5],a[6]];
+    }
+    for(i=0;i<8;i++)H[i]=(H[i]+a[i])|0;
+  }
+  return H.map(function(v){return ("00000000"+(v>>>0).toString(16)).slice(-8);}).join("");
+}
+function pinHash(pin,salt){return sha256(salt+":"+pin);}
+function setPin(p,pin){var sl=uid("s");p.pin={s:sl,h:pinHash(pin,sl)};}
+function checkPin(p,pin){return !!(p&&p.pin)&&p.pin.h===pinHash(String(pin),p.pin.s);}
+function isHidden(p){return !!(p&&p.pin&&!UNLOCKED[p.id]);}
+function pinWho(p){return function(){return (p.emoji?p.emoji+" ":"")+personName(p);};}
+function pinFocus(){setTimeout(function(){var el=document.getElementById("f_pin")||document.getElementById("f_a")||document.getElementById("f_cur");if(el)el.focus();},60);}
+function pinPrompt(p,go){
+  openSheet({strip:pinWho(p),pcHex:palHex(p.color),title:"Enter PIN",intro:"This record is locked.",fields:[{key:"pin",label:"PIN",type:"password",num:true,ph:"PIN"}],values:{pin:""},saveLabel:"Open",
+    footer:function(){return '<button type="button" class="textbtn" style="margin-top:14px" data-act="pin-forgot" data-id="'+esc(p.id)+'">Forgot PIN?</button>';},
+    save:function(x){
+      var f=PINFAIL[p.id]||{n:0,until:0};
+      if(Date.now()<f.until){toast("Too many tries. Wait a little and try again.");return false;}
+      if(checkPin(p,String(x.pin).trim())){PINFAIL[p.id]=null;UNLOCKED[p.id]=true;closeSheet();go();return;}
+      f.n++;if(f.n>=5){f.n=0;f.until=Date.now()+30000;toast("Wrong PIN. Wait 30 seconds before trying again.");}else toast("Wrong PIN");
+      PINFAIL[p.id]=f;var el=document.getElementById("f_pin");if(el){el.value="";el.focus();}return false;}});
+  pinFocus();
+}
 function resetViewState(){
   S.tab="home";S.stack=[];S.sheet=null;S.menu=false;S.confirm=null;S.seg={people:"doctors",record:"summary"};
   S.famView=null;S.famAll=false;S.msumOpen=false;S.todoOpen=false;S.dfilter="All";S.tfilter="all";S.bfilter="action";S.cfilter="open";S.hcond="all";S.hfiles="all";
@@ -1163,7 +1202,7 @@ function famBackupSheet(){
 }
 function vFamily(){
   var due=FAM.people.length&&(!FAM.lastBackup||Date.now()-FAM.lastBackup>30*86400000);
-  var out='<header class="appbar"><span class="brand"><span class="ver" aria-label="Version">V0.15</span></span><button type="button" class="iconbtn line" style="position:relative" data-act="fam-backup" aria-label="Backup and restore'+(due?', backup due':'')+'">'+ic("save",24)+(due?'<span style="position:absolute;top:9px;right:9px;width:11px;height:11px;border-radius:6px;background:#D9822B;border:2px solid var(--bg)"></span>':'')+'</button></header>';
+  var out='<header class="appbar"><span class="brand"><span class="ver" aria-label="Version">V0.16</span></span><button type="button" class="iconbtn line" style="position:relative" data-act="fam-backup" aria-label="Backup and restore'+(due?', backup due':'')+'">'+ic("save",24)+(due?'<span style="position:absolute;top:9px;right:9px;width:11px;height:11px;border-radius:6px;background:#D9822B;border:2px solid var(--bg)"></span>':'')+'</button></header>';
   out+='<div class="pad" style="padding-top:6px"><h1 class="big">My Family\u2019s Medical</h1><p class="sub" style="margin-top:4px;font-size:14px">Appointments, medication and doctors for the whole family, kept private on your phone.</p></div>';
   out+=todoHtml();
   if(!FAM.people.length){
@@ -1171,7 +1210,7 @@ function vFamily(){
   }else{
     out+='<div style="margin-top:12px">'+listCard(FAM.people.map(function(p){
       var nx=nextApptTs(p.data),nm=personName(p);
-      return '<button class="row" data-act="open-person" data-id="'+esc(p.id)+'"><span class="avatar" style="background:'+palHex(p.color)+';color:#fff'+(p.emoji?(emoSplit(p.emoji).length>1?';font-size:16px;white-space:nowrap;letter-spacing:-1px':';font-size:22px'):'')+'">'+avatarInner(p)+'</span><span class="grow"><span class="name" style="display:block">'+esc(nm)+'</span><span class="meta">'+esc(p.role||"Adult")+(nx?' \u00B7 Next: '+esc(dStamp(nx)):'')+'</span></span></button>';
+      return '<button class="row" data-act="open-person" data-id="'+esc(p.id)+'"><span class="avatar" style="background:'+palHex(p.color)+';color:#fff'+(p.emoji?(emoSplit(p.emoji).length>1?';font-size:16px;white-space:nowrap;letter-spacing:-1px':';font-size:22px'):'')+'">'+avatarInner(p)+'</span><span class="grow"><span class="name" style="display:block">'+esc(nm)+'</span><span class="meta">'+esc(p.role||"Adult")+(nx?' \u00B7 Next: '+esc(dStamp(nx)):'')+'</span></span>'+(p.pin?'<span style="color:var(--muted);display:inline-flex" aria-label="Locked">'+ic("lock",20)+'</span>':'')+'</button>';
     }).join(""))+'</div>';
   }
   var al=apptList(),nc=clashPairs(al).filter(function(c){return c.k==="clash";}).length;
@@ -1188,6 +1227,7 @@ function buildFamily(o,v3){
     var p=clone(p0),np={id:p.id||uid("p"),name:p.name||"",role:p.role||"Adult",color:p.color,emoji:emoClip(p.emoji)};
     if(v3){np.data=checkCore(p.data);np.placeIds=p.placeIds||[];np.docIds=p.docIds||[];}
     else{var d=checkData(p.data),r=absorb(d,F);np.data=d;np.placeIds=r.placeIds;np.docIds=r.docIds;}
+    if(p.pin&&typeof p.pin.h==="string"&&typeof p.pin.s==="string")np.pin={s:p.pin.s,h:p.pin.h};
     F.people.push(np);
   });
   if(typeof o.todo==="string"){F.todo=o.todo;F.todoTs=+o.todoTs||0;}
@@ -1209,7 +1249,7 @@ function famImport(txt){
 }
 function appbar(){
   var n=needBills().length+openChases().length;
-  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.15</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
+  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.16</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
 }
 function renderMenu(){
   var el=document.getElementById("menu");
@@ -1481,7 +1521,7 @@ function fieldHtml(f,v){
   if(f.type==="rich")h=h.replace('<div class="fieldbox">',rtBar(f.key,f.noEntry)+'<div class="fieldbox">');
   if(f.type==="select")h+='<select id="'+id+'">'+f.options.map(function(o){return '<option value="'+esc(o.v)+'"'+(String(val)===String(o.v)?" selected":"")+'>'+esc(o.l)+'</option>';}).join("")+'</select>';
   else if(f.type==="textarea"||f.type==="rich")h+='<textarea id="'+id+'"'+(f.big?' rows="9" style="min-height:200px"':'')+' placeholder="'+esc(f.ph||"")+'">'+esc(val||"")+'</textarea>';
-  else h+='<input id="'+id+'" type="'+(f.type==="datetime"?"datetime-local":f.type==="date"?"date":f.type==="money"?"number":f.type||"text")+'"'+(f.type==="money"?' step="0.01" min="0" inputmode="decimal"':'')+' value="'+esc(f.type==="datetime"?toLocalInput(val):f.type==="date"?(val?toDateInput(val):""):(val==null?"":val))+'" placeholder="'+esc(f.ph||"")+'">';
+  else h+='<input id="'+id+'" type="'+(f.type==="datetime"?"datetime-local":f.type==="date"?"date":f.type==="money"?"number":f.type||"text")+'"'+(f.type==="money"?' step="0.01" min="0" inputmode="decimal"':'')+(f.num?' inputmode="numeric" autocomplete="off" maxlength="6"':'')+' value="'+esc(f.type==="datetime"?toLocalInput(val):f.type==="date"?(val?toDateInput(val):""):(val==null?"":val))+'" placeholder="'+esc(f.ph||"")+'">';
   h+='</div>';
   if(f.mic)h+='<button type="button" class="btn block" id="mic_'+f.key+'" style="margin-top:8px" data-act="dictate" data-key="'+f.key+'">'+ic("mic",20)+' <span>Dictate</span></button>';
   if(f.type==="rich")h+='<div class="lbl" style="margin-top:16px">How it will look</div><div class="card pad16" id="rtprev" data-key="'+f.key+'" style="margin:6px 0 0">'+(mdHtml(val,"app")||'<span class="sub">Nothing yet.</span>')+'</div>';
@@ -1509,6 +1549,7 @@ function renderSheet(){
   if(pr){pc=palHex(pr.color);who=(pr.emoji?pr.emoji+" ":"")+(D.name||pr.name||"This person");}
   if(c.colorPreview&&c.values&&c.values.color)pc=palHex(c.values.color);
   if(c.strip)who=c.strip();
+  if(c.pcHex)pc=c.pcHex;
   var html='<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="'+esc(c.title)+'"'+(pc?' style="--pc:'+pc+'"':'')+'><div class="strip">'+esc(who)+'</div><div style="display:flex;justify-content:space-between;align-items:center"><h2>'+esc(c.title)+'</h2></div>'+
     (c.intro?'<p class="sub" style="margin-top:4px">'+esc(c.intro)+'</p>':'')+
     c.fields.filter(function(f){return !f.showIf||f.showIf(c.values);}).map(function(f){return fieldHtml(f,c.values);}).join("")+
@@ -1668,12 +1709,14 @@ function doAct(el){
    case "fam-all":S.famAll=true;render();break;
    case "fam-open-event":
      var fo=famPerson(el.getAttribute("data-pid"));if(!fo)break;
+     if(isHidden(fo)){pinPrompt(fo,function(){doAct(el);});break;}
      hydrate(fo);ACTIVE=fo.id;D=fo.data;seedExtras(D);resetViewState();S.stack=[{v:"event",id:id}];render(true);break;
    case "switch-person":
      if(ACTIVE){save();var sp=famPerson(ACTIVE);if(sp){delete sp.data.places;delete sp.data.doctors;}}
-     ACTIVE=null;D=seed();resetViewState();render(true);break;
+     ACTIVE=null;UNLOCKED={};D=seed();resetViewState();render(true);break;
    case "open-person":
      var pp=famPerson(id);if(!pp)break;
+     if(isHidden(pp)){pinPrompt(pp,function(){doAct(el);});break;}
      hydrate(pp);ACTIVE=pp.id;D=pp.data;seedExtras(D);resetViewState();render(true);break;
    case "add-person":
      openSheet({colorPreview:true,strip:function(){return "New person";},title:"Add a person",intro:"They get their own record with the same screens. Hospitals and places start ticked from the family list. Doctors start unticked.",fields:[{key:"name",label:"Name",type:"text",ph:"First name"},{key:"role",label:"Who is this",type:"chips",options:[{v:"Adult",l:"Adult"},{v:"Child",l:"Child"}]}].concat(emoFields()).concat([{key:"color",label:"Colour",type:"chips",options:PAL}]),values:{name:"",role:"Adult",emoji:"",pick:"",color:nextColor(FAM.people)},onChange:emoChange,saveLabel:"Add person",
@@ -1708,7 +1751,7 @@ function doAct(el){
        save:function(x){D.details={address:x.address.trim(),phone:x.phone.trim(),eircode:x.eircode.trim(),insuranceNo:x.insuranceNo.trim(),ppsn:x.ppsn.trim()};save();closeSheet();toast("Details saved");if(DET.show)armDetails();render();}});break;
    case "edit-name":
      var ep=famPerson(ACTIVE)||{};
-     openSheet({colorPreview:true,title:"Name, colour and emoji",intro:"The name shows in the Home greeting. The colour and emoji mark this person on the family screen and the top bar.",fields:[{key:"name",label:"Name",type:"text",ph:"Your name"}].concat(emoFields()).concat([{key:"color",label:"Colour",type:"chips",options:PAL}]),values:{name:D.name||"",emoji:ep.emoji||"",pick:"",color:ep.color||"teal"},onChange:emoChange,footer:function(){return '<button type="button" class="btn danger block" style="margin-top:26px" data-act="remove-ask">Remove this person</button>';},
+     openSheet({colorPreview:true,title:"Name, colour and emoji",intro:"The name shows in the Home greeting. The colour and emoji mark this person on the family screen and the top bar.",fields:[{key:"name",label:"Name",type:"text",ph:"Your name"}].concat(emoFields()).concat([{key:"color",label:"Colour",type:"chips",options:PAL}]),values:{name:D.name||"",emoji:ep.emoji||"",pick:"",color:ep.color||"teal"},onChange:emoChange,footer:function(){return (ep.role==="Adult"?'<button type="button" class="btn block" style="margin-top:22px" data-act="pin-set">'+ic("lock",20)+' '+(ep.pin?"Change or remove PIN":"Lock with a PIN")+'</button>':'')+'<button type="button" class="btn danger block" style="margin-top:26px" data-act="remove-ask">Remove this person</button>';},
        save:function(x){D.name=x.name.trim();if(ep.id){ep.color=x.color||ep.color;ep.emoji=emoClip(x.emoji);}save();closeSheet();toast("Saved");render();}});break;
    case "dictate":dictate(el.getAttribute("data-key"));break;
    case "cfilter":S.cfilter=el.getAttribute("data-v");render();break;
@@ -1758,6 +1801,22 @@ function doAct(el){
      openSheet({title:mm?"Edit medicine":"Add a medicine",fields:mf,values:mv,
        save:function(x){if(!x.name.trim()){toast("Add a name first");return false;}x.active=(x.active==="true");if(mm){Object.keys(x).forEach(function(k){mm[k]=x[k];});}else{x.id=uid("m");D.meds.push(x);}save();closeSheet();toast("Saved");render();}});break;
    case "story-all":S.storyAll=S.storyAll||{};S.storyAll[id]=!S.storyAll[id];render();break;
+   case "pin-set":
+     var ep2=famPerson(ACTIVE);if(!ep2)break;
+     var pcfg=S.sheet;pcfg.values=collect();
+     var pinOk=function(a,b){if(!/^\d{4,6}$/.test(a)){toast("Use 4 to 6 digits");return false;}if(a!==b){toast("The two PINs do not match");return false;}return true;};
+     if(!ep2.pin){
+       openSheet({parent:pcfg,title:"Lock with a PIN",intro:"Choose 4 to 6 digits. It is asked for when this record is opened from the family screen. It keeps the record private from casual viewing. It is not encryption.",fields:[{key:"a",label:"New PIN",type:"password",num:true},{key:"b",label:"Type it again",type:"password",num:true}],values:{a:"",b:""},saveLabel:"Lock",
+         save:function(x){var a=x.a.trim();if(!pinOk(a,x.b.trim()))return false;setPin(ep2,a);UNLOCKED[ep2.id]=true;persistFam();closeSheet();toast("PIN set");}});
+     }else{
+       openSheet({parent:pcfg,title:"Change or remove PIN",intro:"Enter the current PIN. Leave the new PIN empty to remove the lock.",fields:[{key:"cur",label:"Current PIN",type:"password",num:true},{key:"a",label:"New PIN",type:"password",num:true},{key:"b",label:"Type the new PIN again",type:"password",num:true}],values:{cur:"",a:"",b:""},
+         save:function(x){if(!checkPin(ep2,x.cur.trim())){toast("Wrong current PIN");return false;}var a=x.a.trim();if(!a&&!x.b.trim()){delete ep2.pin;persistFam();closeSheet();toast("PIN removed");return;}if(!pinOk(a,x.b.trim()))return false;setPin(ep2,a);persistFam();closeSheet();toast("PIN changed");}});
+     }
+     pinFocus();break;
+   case "pin-forgot":
+     var fp=famPerson(id);if(!fp)break;
+     openSheet({strip:pinWho(fp),pcHex:palHex(fp.color),danger:true,title:"Forgot the PIN?",intro:"This lock keeps records private from casual viewing. It is not a secure vault. To remove it, type "+personName(fp)+" below. Then set a new PIN in Name, colour and emoji.",fields:[{key:"nm",label:"Name",type:"text"}],values:{nm:""},saveLabel:"Remove PIN",
+       save:function(x){if(x.nm.trim().toLowerCase()!==personName(fp).toLowerCase()){toast("That is not the name");return false;}delete fp.pin;PINFAIL[fp.id]=null;persistFam();closeSheet();toast("PIN removed");render();}});break;
    case "fam-backup":famBackupSheet();break;
    case "todo-toggle":S.todoOpen=!S.todoOpen;render();break;
    case "edit-todo":
@@ -1871,8 +1930,11 @@ document.addEventListener("change",function(ev){
 document.addEventListener("input",function(ev){if(ev.target&&ev.target.id&&ev.target.id.indexOf("f_")===0&&document.getElementById("rtprev"))richPrev();});
 document.addEventListener("keydown",function(ev){
   if(ev.key==="Escape"){if(S.sheet)closeSheet();else if(S.menu){S.menu=false;renderMenu();}}
+  if(ev.key==="Enter"&&ev.target&&/^f_(pin|a|b|cur)$/.test(ev.target.id)&&S.sheet&&S.sheet.fields.some(function(f){return f.num;})){ev.preventDefault();var sb=document.querySelector('[data-act="save-sheet"]');if(sb)sb.click();}
   if(ev.key==="Enter"&&ev.target.id==="raiseInput"){ev.preventDefault();doAct(document.querySelector('[data-act="raise-add"]'));}
 });
+["click","keydown","input","touchstart"].forEach(function(n){document.addEventListener(n,function(){LASTACT=Date.now();},true);});
+setInterval(function(){var lp=ACTIVE&&famPerson(ACTIVE);if(lp&&lp.pin&&!S.sheet&&Date.now()-LASTACT>300000){var b=document.createElement("button");b.setAttribute("data-act","switch-person");doAct(b);toast("Locked after 5 minutes");}},15000);
 document.addEventListener("visibilitychange",function(){if(document.hidden)hideDetails(true);});
 window.addEventListener("pagehide",function(){hideDetails(true);});
 render();
