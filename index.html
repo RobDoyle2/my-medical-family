@@ -1202,7 +1202,7 @@ function famBackupSheet(){
 }
 function vFamily(){
   var due=FAM.people.length&&(!FAM.lastBackup||Date.now()-FAM.lastBackup>30*86400000);
-  var out='<header class="appbar"><span class="brand"><span class="ver" aria-label="Version">V0.17</span></span><button type="button" class="iconbtn line" style="position:relative" data-act="fam-backup" aria-label="Backup and restore'+(due?', backup due':'')+'">'+ic("save",24)+(due?'<span style="position:absolute;top:9px;right:9px;width:11px;height:11px;border-radius:6px;background:#D9822B;border:2px solid var(--bg)"></span>':'')+'</button></header>';
+  var out='<header class="appbar"><span class="brand"><span class="ver" aria-label="Version">V0.18</span></span><button type="button" class="iconbtn line" style="position:relative" data-act="fam-backup" aria-label="Backup and restore'+(due?', backup due':'')+'">'+ic("save",24)+(due?'<span style="position:absolute;top:9px;right:9px;width:11px;height:11px;border-radius:6px;background:#D9822B;border:2px solid var(--bg)"></span>':'')+'</button></header>';
   out+='<div class="pad" style="padding-top:6px"><h1 class="big">My Family\u2019s Medical</h1><p class="sub" style="margin-top:4px;font-size:14px">Appointments, medication and doctors for the whole family, kept private on your phone.</p></div>';
   out+=todoHtml();
   if(!FAM.people.length){
@@ -1249,7 +1249,7 @@ function famImport(txt){
 }
 function appbar(){
   var n=needBills().length+openChases().length;
-  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.17</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
+  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.18</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
 }
 function renderMenu(){
   var el=document.getElementById("menu");
@@ -1633,7 +1633,6 @@ function entryChange(key,v){
   if(key==="doctorId"){var d=doc(v.doctorId);if(d&&d.placeId)v.placeId=d.placeId;}
   if(key==="kind"){
     if(v.kind==="appointment"&&v.ts<Date.now())v.ts=tomorrow9();
-    if(v.kind!=="appointment"&&v.ts>Date.now())v.ts=Date.now();
   }
   return v;
 }
