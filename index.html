@@ -288,7 +288,7 @@ function famStore(){
     var o={id:p.id,name:p.name,role:p.role,color:p.color,emoji:p.emoji||"",placeIds:p.placeIds||[],docIds:p.docIds||[],data:d};if(p.pin)o.pin=p.pin;return o;
   })};
 }
-function persistFam(){try{localStorage.setItem(KEY3,JSON.stringify(famStore()));}catch(e){}}
+function persistFam(){try{localStorage.setItem(KEY3,JSON.stringify(famStore()));}catch(e){setTimeout(function(){toast("Warning: this could not be stored in the browser. Back up now (save icon, top right).",6000);},500);}}
 function famPerson(id){return by(FAM.people,id);}
 /* Which shared doctors and places a person cannot untick, because their entries use them. */
 function lockedFor(p){
@@ -347,7 +347,7 @@ function who(e){var d=doc(e.doctorId),p=pl(e.placeId),a=[];if(d)a.push(d.name);i
 var S={tab:"home",stack:[],sheet:null,seg:{people:"doctors",record:"summary"},dfilter:"All",tfilter:"all",confirm:null,bfilter:"action",cfilter:"open",hcond:"all",hfiles:"all",menu:false};
 var $app=document.getElementById("app"),$layer=document.getElementById("layer"),$toast=document.getElementById("toast");
 var toastTimer;
-function toast(t){$toast.innerHTML='<div class="toast" role="status">'+esc(t)+'</div>';clearTimeout(toastTimer);toastTimer=setTimeout(function(){$toast.innerHTML="";},2600);}
+function toast(t,ms){$toast.innerHTML='<div class="toast" role="status">'+esc(t)+'</div>';clearTimeout(toastTimer);toastTimer=setTimeout(function(){$toast.innerHTML="";},ms||2600);}
 
 /* ---------- view pieces ---------- */
 function top(title,right){
@@ -1202,7 +1202,7 @@ function famBackupSheet(){
 }
 function vFamily(){
   var due=FAM.people.length&&(!FAM.lastBackup||Date.now()-FAM.lastBackup>30*86400000);
-  var out='<header class="appbar"><span class="brand"><span class="ver" aria-label="Version">V0.16</span></span><button type="button" class="iconbtn line" style="position:relative" data-act="fam-backup" aria-label="Backup and restore'+(due?', backup due':'')+'">'+ic("save",24)+(due?'<span style="position:absolute;top:9px;right:9px;width:11px;height:11px;border-radius:6px;background:#D9822B;border:2px solid var(--bg)"></span>':'')+'</button></header>';
+  var out='<header class="appbar"><span class="brand"><span class="ver" aria-label="Version">V0.17</span></span><button type="button" class="iconbtn line" style="position:relative" data-act="fam-backup" aria-label="Backup and restore'+(due?', backup due':'')+'">'+ic("save",24)+(due?'<span style="position:absolute;top:9px;right:9px;width:11px;height:11px;border-radius:6px;background:#D9822B;border:2px solid var(--bg)"></span>':'')+'</button></header>';
   out+='<div class="pad" style="padding-top:6px"><h1 class="big">My Family\u2019s Medical</h1><p class="sub" style="margin-top:4px;font-size:14px">Appointments, medication and doctors for the whole family, kept private on your phone.</p></div>';
   out+=todoHtml();
   if(!FAM.people.length){
@@ -1249,7 +1249,7 @@ function famImport(txt){
 }
 function appbar(){
   var n=needBills().length+openChases().length;
-  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.16</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
+  return '<header class="appbar"><span class="brand">Family Medical <span class="ver" aria-label="Version">V0.17</span></span>'+(ACTIVE?'<button type="button" class="chip" data-act="switch-person" aria-label="Switch person" style="border:0;cursor:pointer;background:'+palHex((famPerson(ACTIVE)||{}).color)+';color:#fff;max-width:42vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+((famPerson(ACTIVE)||{}).emoji?esc(famPerson(ACTIVE).emoji)+" ":"")+esc(D.name||"Switch")+' \u00B7 switch</button>':'')+'<button class="iconbtn line" data-act="menu-open" aria-label="Open menu'+(n?', '+n+' to follow up':'')+'" aria-haspopup="true">'+ic("menu",24)+'</button></header>';
 }
 function renderMenu(){
   var el=document.getElementById("menu");
@@ -1891,8 +1891,9 @@ document.addEventListener("click",function(ev){
     c.values=c.onChange?c.onChange(el.getAttribute("data-key"),v):v;renderSheet();return;
   }
   if(a==="save-sheet"){
-    var c2=S.sheet,x=collect();
-    if(c2.save(x)===false)return;
+    var c2=S.sheet;
+    try{var x=collect();if(c2.save(x)===false)return;}
+    catch(err){toast("Could not save: "+(err&&err.message?err.message:"unknown error")+". Please tell Claude this message.",8000);try{console.error(err);}catch(e2){}}
     return;
   }
   if(a==="menu-close"&&ev.target!==el)return;
